@@ -68,6 +68,14 @@ bash ios-app/build-mac.sh sim | archive | device                                
 
 **Sideload release:** run `gh release create vX.Y.Z KayanIPTV.apk`. The Downloader code **3617910** (https://aftv.news/3617910) points to `releases/latest/download/KayanIPTV.apk`, so a new release updates it automatically.
 
+## Native iPhone app (`ios-native/`, branch `ios-native`)
+- After the Nov 16, 2026 rejection of 1.0.6 (Guidelines 4.3 spam / 4.2.6 template), the iPhone app is rebuilt natively in
+  SwiftUI + AVKit: `ios-native/` (see `ios-native/README.md`). Same bundle id, version 1.1.0 (10), iPhone only, iOS 16+.
+- It does not share the web UI. Distinct features: prayer/Ramadan guide (on-device times, Hijri, Iftar/Suhoor countdown,
+  auto-pause at prayer time, Ramadan series tracker), family profiles with PINs, kids mode and daily limits.
+- Every UI string is in `ios-native/Kayan/App/L10n.swift` (English key → Arabic). Add the Arabic with every new string.
+- Build: `bash ios-native/build.sh sim|archive|shots`. Never upload without Amr's explicit ask.
+
 ## Testing
 - `node lg-iptv/service/guard.test.js` checks the helper token, CORS, and blocked targets.
 - `node lg-iptv/js/privacy.test.js` checks the PIN hash and that a backup omits passwords and the PIN.
