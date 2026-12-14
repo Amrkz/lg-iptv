@@ -40,7 +40,6 @@ I18n.add('ar', {
   'Nothing here yet.': 'لا يوجد شيء هنا بعد.',
   'Could not load: {msg}': 'تعذّر التحميل: {msg}',
   'Could not load episodes: {msg}': 'تعذّر تحميل الحلقات: {msg}',
-  'This cannot be added to favorites': 'لا يمكن إضافة هذا إلى المفضلة',
   'Choose a version to play': 'اختر نسخة للتشغيل',
 
   // recent and history
@@ -138,6 +137,7 @@ I18n.add('ar', {
   'Starting over': 'البدء من جديد',
   'Added to favorites': 'أُضيف إلى المفضلة',
   'Removed from favorites': 'أُزيل من المفضلة',
+  'This cannot be added to favorites': 'لا يمكن إضافة هذا إلى المفضلة',
 
   // live channels and replay
   'No previous channel': 'لا توجد قناة سابقة',
