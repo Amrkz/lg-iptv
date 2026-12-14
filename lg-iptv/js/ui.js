@@ -73,7 +73,10 @@ const UI = (() => {
       }
       const itemsEl = document.createElement('div');
       itemsEl.className = 'row-items' + (cat.grid ? ' grid' : '');
-      items.forEach((it, idx) => {
+      const ctx = { items, rk, total, countEl, handlers, built: 0, make: null };
+      itemsEl._ctx = ctx;
+      wireRow(itemsEl, ctx);
+      const makeCard = (it, idx) => {
         const card = document.createElement('div');
         card.className = 'card' + (it.cat ? ' chip' : '') + (!it.cat && (rk === 'movies' || rk === 'series') ? ' poster' : '');
         card.tabIndex = 0;
@@ -141,34 +144,105 @@ const UI = (() => {
           card.appendChild(bar);
         }
 
-        const pos = idx + 1;
-        card.addEventListener('focus', () => {
-          if (countEl) countEl.textContent = pos + ' / ' + total; // where am I in this row
-          if (handlers.focus) handlers.focus(it, rk);
-        });
-        card.addEventListener('blur', () => { if (countEl) countEl.textContent = total; });
-        // Magic Remote pointer: hovering a card focuses it, so the hero and spotlight follow
-        card.addEventListener('mouseenter', () => {
-          if (window.pointerAiming && !window.pointerAiming()) return; // remote movement scrolls tiles under a resting cursor
-          if (document.activeElement !== card) { try { card.focus({ preventScroll: true }); } catch (e) { card.focus(); } }
-        });
-        card.addEventListener('click', () => handlers.pick(it, rk, items));
-        card.addEventListener('keydown', (e) => {
-          if (e.keyCode === KEYS.ENTER) { e.preventDefault(); handlers.pick(it, rk, items); }
-          else if (e.keyCode === KEYS.YELLOW) {
-            e.preventDefault();
-            const r = handlers.fav ? handlers.fav(it, rk) : null;
-            if (r === true || r === false) star.style.display = r ? 'block' : 'none';
-          }
-        });
-        itemsEl.appendChild(card);
-      });
+        card._i = idx; // focus, pointer, click and keys are handled once per row (wireRow)
+        return card;
+      };
+      ctx.make = makeCard;
+      // a sideways row builds its first cards now and the rest when the cursor gets near them or the TV is idle
+      const first = cat.grid ? items.length : Math.min(items.length, FIRST_CARDS);
+      for (let i = 0; i < first; i++) itemsEl.appendChild(makeCard(items[i], i));
+      ctx.built = first;
+      if (first < items.length) pendingFill.push(itemsEl);
       row.appendChild(h3);
       row.appendChild(itemsEl);
       container.appendChild(row);
     });
     if (!count) setMessage(container, tr('Nothing here yet.'));
     lazyImages(container);
+    scheduleFill(container);
+  }
+
+  // ---- fewer cards up front ----
+  // A card costs ~1 ms to build and lay out on the TV, and the home screen had ~360 of them (a 1000-chip
+  // "All categories" row alone took ~1 s). Sideways rows now build their first FIRST_CARDS cards at once; the rest are
+  // added when the cursor comes within MORE_AT cards of the end, and otherwise in idle time, so the final page is the same.
+  const FIRST_CARDS = 14;
+  const MORE_AT = 6;
+  const pendingFill = [];
+  let fillQueued = false;
+
+  function moreCards(itemsEl, upTo) {
+    const ctx = itemsEl._ctx;
+    if (!ctx || ctx.built >= ctx.items.length) return false;
+    const end = Math.min(upTo, ctx.items.length);
+    const frag = document.createDocumentFragment();
+    for (let i = ctx.built; i < end; i++) frag.appendChild(ctx.make(ctx.items[i], i));
+    ctx.built = end;
+    itemsEl.appendChild(frag);
+    return true;
+  }
+
+  function scheduleFill(container) {
+    if (fillQueued || !pendingFill.length) return;
+    fillQueued = true;
+    const ric = window.requestIdleCallback
+      ? (cb) => window.requestIdleCallback(cb, { timeout: 1500 })
+      : (cb) => setTimeout(() => cb({ timeRemaining: () => 8, didTimeout: false }), 40);
+    const run = (deadline) => {
+      fillQueued = false;
+      let added = null;
+      while (pendingFill.length) {
+        const el = pendingFill[0];
+        const ctx = el._ctx;
+        if (!ctx || ctx.built >= ctx.items.length || !document.documentElement.contains(el)) { pendingFill.shift(); continue; } // done, or the screen was replaced
+        if (deadline.timeRemaining() < 4 && !deadline.didTimeout) break;
+        if (moreCards(el, ctx.built + 8)) added = (el.closest && el.closest('#rows')) || container;
+        if (deadline.didTimeout) break; // a busy TV: a little at a time
+      }
+      if (added) lazyImages(added);
+      if (pendingFill.length) { fillQueued = true; ric(run); }
+    };
+    ric(run);
+  }
+
+  // One set of listeners per row instead of four per card. The card is found from the event target.
+  function wireRow(itemsEl, ctx) {
+    const cardOf = (t) => {
+      while (t && t !== itemsEl) { if (t.classList && t.classList.contains('card')) return t; t = t.parentNode; }
+      return null;
+    };
+    itemsEl.addEventListener('focusin', (e) => {
+      const card = cardOf(e.target);
+      if (!card) return;
+      const i = card._i;
+      if (ctx.countEl) ctx.countEl.textContent = (i + 1) + ' / ' + ctx.total; // where am I in this row
+      if (ctx.built - i <= MORE_AT && moreCards(itemsEl, ctx.built + FIRST_CARDS)) lazyImages((itemsEl.closest && itemsEl.closest('#rows')) || itemsEl);
+      if (ctx.handlers.focus) ctx.handlers.focus(ctx.items[i], ctx.rk);
+    });
+    itemsEl.addEventListener('focusout', (e) => { if (cardOf(e.target) && ctx.countEl) ctx.countEl.textContent = ctx.total; });
+    // Magic Remote pointer: hovering a card focuses it, so the hero and spotlight follow
+    itemsEl.addEventListener('mouseover', (e) => {
+      const card = cardOf(e.target);
+      if (!card || (e.relatedTarget && card.contains(e.relatedTarget))) return; // still on the same card
+      if (window.pointerAiming && !window.pointerAiming()) return; // remote movement scrolls tiles under a resting cursor
+      if (document.activeElement !== card) { try { card.focus({ preventScroll: true }); } catch (err) { card.focus(); } }
+    });
+    itemsEl.addEventListener('click', (e) => {
+      const card = cardOf(e.target);
+      if (card) ctx.handlers.pick(ctx.items[card._i], ctx.rk, ctx.items);
+    });
+    itemsEl.addEventListener('keydown', (e) => {
+      const card = cardOf(e.target);
+      if (!card) return;
+      const it = ctx.items[card._i];
+      if (e.keyCode === KEYS.ENTER) { e.preventDefault(); ctx.handlers.pick(it, ctx.rk, ctx.items); }
+      else if (e.keyCode === KEYS.YELLOW) {
+        e.preventDefault();
+        const r = ctx.handlers.fav ? ctx.handlers.fav(it, ctx.rk) : null;
+        const star = card.querySelector('.star');
+        if (star && (r === true || r === false)) star.style.display = r ? 'block' : 'none';
+      }
+    });
   }
 
   // Pictures start loading only when their card is near the screen, and only a few at a time:
