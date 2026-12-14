@@ -900,9 +900,12 @@ const App = (() => {
     if (a === 'profile-save') { Settings.rememberProfile(); toastHome(tr('Profile saved')); refresh(); return; }
     if (a === 'profile-clear') { Settings.saveProfiles([]); toastHome(tr('Cleared')); refresh(); return; }
     if (a === 'profile-add') {
+      // the current login stays until the new one works: Cancel or Back returns to it
       Settings.rememberProfile();
-      API.clearConfig();
-      UI.showScreen('login');
+      addingFrom = Settings.currentProfileId();
+      Settings.setCurrentProfileId(''); // the new login is saved as a new profile, not over this one
+      ['#x-server', '#x-user', '#x-pass', '#m-url'].forEach(sel => { UI.$(sel).value = ''; });
+      showLogin();
       return;
     }
     if (a === 'profile-switch' && item._profile) {
@@ -1349,6 +1352,10 @@ const App = (() => {
 
   // Back on the home screen: step out of sub-views first, exit the app from Live TV.
   function onBack() {
+    if (loginVisible()) { // adding an account: Back returns to the one still signed in
+      if (API.getConfig()) { cancelAddAccount(); return true; }
+      return false;
+    }
     if (!homeVisible()) return false;
     if (themeOpen) { closeThemePicker(false); return true; }
     if (confirmOpen) { closeConfirm(); return true; }
@@ -1613,10 +1620,7 @@ const App = (() => {
       p = API.m3uLogin(UI.$('#m-url').value.trim());
     }
     p.then(() => {
-      if (window.Settings) Settings.rememberProfile();
-      UI.showScreen('home');
-      setActiveNav(startSection());
-      landing();
+      signedIn();
     }).catch(e => {
       err.textContent = (e && e.message) || tr('Login failed');
     }).then(() => {
@@ -1644,11 +1648,97 @@ const App = (() => {
     b.addEventListener('click', () => I18n.set(to.id));
   });
 
-  UI.$('#logout').addEventListener('click', () => {
+  // ---------- sign out, saved accounts ----------
+  const loginVisible = () => !UI.$('#login').classList.contains('hidden');
+  let addingFrom = null; // profile id signed in while "Add playlist" shows the sign-in screen
+
+  function profileKey(p) { return p.type === 'xtream' ? 'x:' + p.server + '|' + p.user : 'm:' + p.m3u; }
+
+  // "Sign out" keeps the account in Saved accounts for a one-press sign-in.
+  // "Sign out and forget" removes its saved login and password, the remembered fields, favourites and watch history.
+  function signOut(forget) {
     loadId++;
+    const cfg = API.getConfig();
+    if (forget && cfg) {
+      const mine = profileKey({ type: cfg.type, server: cfg.server, user: cfg.user, m3u: cfg.url });
+      const id = Settings.currentProfileId();
+      Settings.saveProfiles(Settings.getProfiles().filter(p => p.id !== id && profileKey(p) !== mine));
+      API.forgetLogin();
+      Settings.clearCache();
+      ['#x-server', '#x-user', '#m-url'].forEach(sel => { UI.$(sel).value = ''; });
+    }
+    UI.$('#x-pass').value = '';
+    Settings.setCurrentProfileId('');
+    addingFrom = null;
     API.clearConfig();
+    showLogin();
+  }
+
+  function askSignOut() {
+    openConfirm(tr('Sign out'), tr('Sign out keeps this account under Saved accounts. Sign out and forget also removes its saved password, favourites and watch history from this TV.'), [
+      { label: tr('Cancel') }, // the safe answer is under the cursor
+      { label: tr('Sign out'), primary: true, on: () => signOut(false) },
+      { label: tr('Sign out and forget'), on: () => signOut(true) }
+    ]);
+  }
+
+  function signedIn() {
+    if (window.Settings) Settings.rememberProfile();
+    addingFrom = null;
+    UI.showScreen('home');
+    setActiveNav(startSection());
+    landing();
+  }
+
+  function cancelAddAccount() {
+    if (addingFrom) Settings.setCurrentProfileId(addingFrom);
+    addingFrom = null;
+    UI.showScreen('home');
+    showSettings(true);
+  }
+
+  function signInSaved(p) {
+    const err = UI.$('#login-err');
+    if (p.type === 'xtream' && !p.pass) { // saved without its password (an imported backup): fill in the rest
+      UI.$('.tab[data-tab="xtream"]').click();
+      UI.$('#x-server').value = p.server || '';
+      UI.$('#x-user').value = p.user || '';
+      UI.$('#x-pass').focus();
+      return;
+    }
+    err.textContent = tr('Signing in…');
+    const go = p.type === 'xtream' ? API.xtreamLogin(p.server, p.user, p.pass) : API.m3uLogin(p.m3u);
+    go.then(() => { err.textContent = ''; Settings.setCurrentProfileId(p.id); signedIn(); })
+      .catch(e => { err.textContent = (e && e.message) || tr('Login failed'); });
+  }
+
+  // the sign-in screen lists saved accounts first (up to 3), and shows Cancel while another account is still signed in
+  function showLogin() {
+    const box = UI.$('#login-saved'), list = UI.$('#login-saved-list');
+    const current = API.getConfig();
+    const curKey = current ? profileKey({ type: current.type, server: current.server, user: current.user, m3u: current.url }) : '';
+    const saved = (window.Settings ? Settings.getProfiles() : []).filter(p => profileKey(p) !== curKey).slice(0, 3);
+    list.innerHTML = '';
+    saved.forEach(p => {
+      const b = document.createElement('button');
+      b.className = 'login-acct';
+      b.dir = 'auto';
+      b.textContent = p.name || (p.type === 'xtream' ? p.user : tr('M3U playlist'));
+      b.addEventListener('click', () => signInSaved(p));
+      list.appendChild(b);
+    });
+    box.classList.toggle('hidden', !saved.length);
+    UI.$('.login-card').classList.toggle('has-saved', !!saved.length);
+    UI.$('#login-cancel').classList.toggle('hidden', !current);
+    UI.$('.login-card').classList.toggle('adding', !!current);
+    UI.$('#login-err').textContent = '';
     UI.showScreen('login');
-  });
+    const first = list.querySelector('.login-acct');
+    if (first) first.focus();
+  }
+
+  UI.$('#logout').addEventListener('click', askSignOut);
+  UI.$('#login-cancel').addEventListener('click', cancelAddAccount);
 
   // settings + clock
   if (window.Settings) { Settings.applyAll(); try { updateBentoLayout(); } catch (e) {} }
@@ -1680,7 +1770,7 @@ const App = (() => {
       });
     })();
   } else {
-    UI.showScreen('login');
+    showLogin();
   }
 
   // Phones and tablets have no Back key on screen (iPhone has none at all): show an on-screen Back

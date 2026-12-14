@@ -50,6 +50,16 @@ input { -webkit-user-select: text; user-select: text; }
 .login-brand h1 span { color: var(--accent); display: block; }
 .login-brand p { margin-top: 44px; max-width: 640px; font-size: 32px; line-height: 1.35; color: var(--text-2); animation: rise 0.9s var(--ease) 0.12s both; }
 .login-card { flex: 0 0 720px; padding: 52px 56px 44px; background: var(--panel); border-radius: 16px; box-shadow: 0 40px 80px rgba(0, 0, 0, 0.55); animation: rise 0.9s var(--ease) 0.2s both; }
+/* saved accounts above the tabs: one press signs in again */
+.login-card { position: relative; }
+.login-saved { margin-bottom: 26px; }
+.login-saved-title { margin-bottom: 12px; font-size: 20px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-3); }
+.login-saved-list { display: flex; flex-wrap: wrap; }
+.login-acct { max-width: 100%; margin: 0 12px 12px 0; padding: 14px 22px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: var(--panel-hi); color: #fff; border: none; border-radius: 10px; font-size: 24px; font-weight: 700; cursor: pointer; }
+.login-acct:focus { outline: none; box-shadow: var(--ring); }
+.login-card.has-saved .form label { margin-top: 14px; }
+.login-card.adding { padding-top: 92px; }
+.login-cancel { position: absolute; top: 16px; right: 20px; }
 .tabs { display: flex; margin-bottom: 8px; }
 .tabs .tab + .tab { margin-left: 12px; }
 .tab { flex: 1; padding: 18px 10px; background: var(--panel-hi); color: var(--text-2); border: none; border-radius: 10px; cursor: pointer; font-size: 26px; font-weight: 700; }

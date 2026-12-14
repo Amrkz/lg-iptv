@@ -27,7 +27,7 @@ Everything the app remembers stays **only on your device** (local storage / app 
 
 A settings export is a code you can copy. It includes preferences and playlist names, and it leaves out Xtream passwords, playlist password parameters, and the parental PIN. An export made before 9 November 2026 may still contain a password; importing that older code can restore the login on this device, and the next export leaves the password out.
 
-Uninstalling the app, or using Logout / Reset in Settings, removes this data from the device (downloaded files are removed when you delete them or uninstall). On Android, app data is not included in Android backup (`android:allowBackup` is false). Release builds do not enable WebView remote debugging.
+Uninstalling the app removes this data from the device (downloaded files are removed when you delete them or uninstall). **Logout → Sign out and forget** removes the account's saved login and password, the remembered server, username and playlist link, favourites and watch history. Plain **Sign out** keeps the account under Saved accounts (with its password) so you can sign in again with one press. **Settings → Remove saved profiles** deletes all saved accounts, **Clear watch history** deletes history, and **Reset settings** restores preferences and the PIN to defaults. On Android, app data is not included in Android backup (`android:allowBackup` is false). Release builds do not enable WebView remote debugging.
 
 ## Network use
 
