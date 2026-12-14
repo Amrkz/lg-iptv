@@ -565,6 +565,79 @@ const App = (() => {
     }
   };
 
+  // The shelves that change after watching something: Continue Watching and Recently Watched
+  // (movies, series) and Recently watched (live). In screen order.
+  const RESUME_IDS = ['__cont', '__rec', '__recent'];
+  function resumeShelves(kind) {
+    const cats = [], map = {};
+    if (kind === 'live') {
+      const rec = API.getRecent();
+      if (rec.length) {
+        map.__recent = rec;
+        cats.push({ category_id: '__recent', category_name: tr('Recently watched'), limit: 20 });
+      }
+    }
+    if (kind === 'movies' || kind === 'series') {
+      const cont = API.listProgressCollapsed(kind).slice(0, 20).map(contCard);
+      const seen = watchedRow(kind, cont);
+      if (cont.length) {
+        map.__cont = cont;
+        cats.push({ category_id: '__cont', category_name: tr('Continue Watching'), limit: 20 });
+      }
+      if (seen.length) {
+        map.__rec = seen;
+        cats.push({ category_id: '__rec', category_name: tr('Recently Watched'), limit: 20 });
+      }
+    }
+    return { cats, map };
+  }
+
+  // After the player closes: rebuild only the resume shelves of the section on screen, so what was
+  // just watched shows at once. The other rows, and the card under the cursor, stay as they are.
+  function refreshResumeShelves() {
+    if (view !== 'browse' || ['live', 'movies', 'series'].indexOf(currentKind) < 0) return;
+    const box = rows();
+    if (!box.querySelector('.row')) return; // still loading, or an error message is showing
+    const resume = resumeShelves(currentKind);
+    const tmp = document.createElement('div');
+    UI.renderRows(tmp, resume.cats, resume.map, currentKind, handlers);
+    const a = document.activeElement;
+    const aRow = a && a.classList && a.classList.contains('card') ? rowOf(a) : null;
+    const lostId = aRow && RESUME_IDS.indexOf(aRow.dataset.cat) >= 0 ? aRow.dataset.cat : null;
+    const lostIdx = lostId ? Math.max(0, Array.from(aRow.querySelectorAll('.card')).indexOf(a)) : 0;
+    Array.from(box.querySelectorAll('.row')).forEach(r => { if (RESUME_IDS.indexOf(r.dataset.cat) >= 0) box.removeChild(r); });
+    // new shelves go after the Bento hub and before the first ordinary row
+    const anchor = Array.from(box.querySelectorAll('.row')).filter(r => r.dataset.cat !== '__bento')[0] || null;
+    Array.from(tmp.querySelectorAll('.row')).forEach(r => box.insertBefore(r, anchor));
+    UI.lazyImages(box);
+    if (lostId) { // the focused card was in a shelf that was rebuilt: same shelf, same place, else the first row
+      const same = box.querySelector('.row[data-cat="' + lostId + '"]');
+      const cards = same ? same.querySelectorAll('.card') : [];
+      if (cards.length) place(cards[Math.min(lostIdx, cards.length - 1)]);
+      else if (railRows().length) focusAt(railRows()[0], 0, 0);
+      else focusNav();
+    }
+  }
+
+  // re-read favourites and progress, and redraw the stars and progress bars of the cards on screen
+  function refreshMarks() {
+    progMap = API.progressMap();
+    favKeys = {};
+    API.getFavs().forEach(f => { favKeys[f.key] = true; });
+    UI.refreshCards(rows(), handlers);
+  }
+
+  // Favorites after the player: a title added or removed there shows, and the cursor stays near where it was
+  function refreshFavs() {
+    const a = document.activeElement;
+    const before = Array.from(rows().querySelectorAll('.card'));
+    const idx = Math.max(0, before.indexOf(a));
+    const onCard = before.indexOf(a) >= 0;
+    showFavs(true);
+    const now = Array.from(rows().querySelectorAll('.card'));
+    if (onCard && now.length) place(now[Math.min(idx, now.length - 1)]);
+  }
+
   function loadCategory(kind) {
     const id = ++loadId;
     currentKind = kind;
@@ -605,25 +678,9 @@ const App = (() => {
           itemsByCat.__cats = allCats.map(c => ({ name: c.category_name, cat: c }));
           shown = [{ category_id: '__cats', category_name: tr('All categories'), limit: 1000 }].concat(categories);
         }
-        if (kind === 'live') {
-          const rec = API.getRecent();
-          if (rec.length) {
-            itemsByCat.__recent = rec;
-            shown = [{ category_id: '__recent', category_name: tr('Recently watched'), limit: 20 }].concat(shown);
-          }
-        }
-        if (kind === 'movies' || kind === 'series') {
-          const cont = API.listProgressCollapsed(kind).slice(0, 20).map(contCard);
-          const seen = watchedRow(kind, cont);
-          if (seen.length) {
-            itemsByCat.__rec = seen;
-            shown = [{ category_id: '__rec', category_name: tr('Recently Watched'), limit: 20 }].concat(shown);
-          }
-          if (cont.length) {
-            itemsByCat.__cont = cont;
-            shown = [{ category_id: '__cont', category_name: tr('Continue Watching'), limit: 20 }].concat(shown);
-          }
-        }
+        const resume = resumeShelves(kind);
+        Object.assign(itemsByCat, resume.map);
+        shown = resume.cats.concat(shown);
         if (Settings.get('theme') === 'bento' && kind === 'movies') {
           itemsByCat.__bento = [
             { name: tr('Continue Watching'), _bento: 'recent', bento: 'recent' },
@@ -1331,6 +1388,9 @@ const App = (() => {
   function onPlayerClosed() {
     if (currentKind === 'recent' && view === 'browse') { showRecent(true); return; } // what was just watched moves to the front
     if (currentKind === 'dl' && view === 'browse') { showDownloads(true); return; }
+    if (currentKind === 'fav' && view === 'browse') { refreshFavs(); return; }
+    refreshMarks(); // stars and progress bars on every screen (rows, a category, episodes, search results)
+    refreshResumeShelves();
     const a = document.activeElement;
     if (a && a.classList && a.classList.contains('card') && rowOf(a) && railRows().indexOf(rowOf(a)) >= 0) place(a);
   }
