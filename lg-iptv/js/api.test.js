@@ -543,10 +543,13 @@ test('TV address: refreshed in the background, so a channel opened after a pause
     assert.ok(/192\.168\.100\.10:18491/.test(u), u);
     assert.strictEqual(state.lookups, lookups0, 'no lookup when the channel opens');
     assert.strictEqual(probes(), probes0, 'no probe when the channel opens');
+  });
+});
+
 // ---- XMLTV read piece by piece: same guide as the old one-string regex parser ----
 function loadApiInternals(fetchFn) {
   var env = loadApi({ fetch: fetchFn || function () { return Promise.reject(new Error('x')); } });
-  var src = SRC.replace('return { getWatched,', 'return { _parseXmltv: parseXmltv, _xmltvReader: xmltvReader, getWatched,')
+  var src = SRC.replace(/\n  return \{ /, '\n  return { _parseXmltv: parseXmltv, _xmltvReader: xmltvReader, ')
     .replace('const API = (() => {', 'var API_T = (() => {').replace('window.API = API;', '');
   env.sb.TextDecoder = TextDecoder;
   vm.runInContext(src, env.sb);
