@@ -18,11 +18,24 @@ const App = (() => {
     try { updateBentoLayout(); } catch (e) {}
   }
 
+  // True when a title comes from an adult category (or its name looks adult). Saved with favourites and
+  // history, so the adult lock still covers it when it is opened from there.
+  function isAdultItem(it, kind) {
+    if (!it || !Settings.isAdultName) return false;
+    if (it.adult === true) return true;
+    const k = kind === 'episode' ? 'series' : kind;
+    const cat = it.group || (it.category_id != null && API.categoryName ? API.categoryName(k, it.category_id) : '');
+    return Settings.isAdultName(cat) || Settings.isAdultName(it.name || it.title) || Settings.isAdultName(it.seriesName);
+  }
+  const unlocked = (list) => (list || []).filter(e => !(Settings.entryLocked && Settings.entryLocked(e)));
+
   function favOf(item, kind) {
     if (kind === 'series' && !item.url) return null; // xtream series: nothing playable yet
     const url = API.streamUrl(item, kind);
     if (!url) return null;
-    return { key: url, name: item.name || item.title || '', url, icon: item.icon || item.stream_icon || item.cover || '' };
+    const f = { key: url, name: item.name || item.title || '', url, icon: item.icon || item.stream_icon || item.cover || '' };
+    if (isAdultItem(item, kind)) f.adult = true;
+    return f;
   }
 
   function render(cats, map, kind) {
@@ -48,7 +61,8 @@ const App = (() => {
       icon: it.icon || it.stream_icon || it.cover || '',
       fav: favOf(it, kind),
       alt: kind === 'live' ? API.liveAltUrl(it) : null,
-      remoteUrl: API.streamUrl(it, kind)
+      remoteUrl: API.streamUrl(it, kind),
+      adult: isAdultItem(it, kind) || undefined
     };
     if (kind === 'episode') {
       // saved with the watch progress, so Continue Watching can reopen the whole series
@@ -77,11 +91,12 @@ const App = (() => {
   }
 
   function recordRecent(it) {
-    API.addRecent({ key: String(it.stream_id || it.url), stream_id: it.stream_id, url: it.url, name: it.name, icon: it.icon, stream_icon: it.stream_icon, tv_archive: it.tv_archive, num: it.num });
+    API.addRecent({ key: String(it.stream_id || it.url), stream_id: it.stream_id, url: it.url, name: it.name, icon: it.icon, stream_icon: it.stream_icon, tv_archive: it.tv_archive, num: it.num, adult: isAdultItem(it, 'live') || undefined });
   }
 
   // flat, ordered episode list of a series (episode number order inside each season)
   function episodesFromInfo(series, info) {
+    const adult = isAdultItem(series, 'series') || undefined;
     const c = API.getConfig();
     const u = encodeURIComponent(c.user), p = encodeURIComponent(c.pass);
     const eps = (info && info.episodes) || {};
@@ -104,7 +119,8 @@ const App = (() => {
           url: `${c.server}/series/${u}/${p}/${ep.id}.${ep.container_extension || 'mp4'}`,
           seriesName: series.name,
           seriesCover: series.cover || '',
-          sid: series.series_id
+          sid: series.series_id,
+          adult: adult
         };
         flat.push(o);
         return o;
@@ -142,11 +158,11 @@ const App = (() => {
   function recordMovie(it) {
     const key = String(it.stream_id || it.url || '');
     if (!key) return;
-    API.addWatched('movies', { key, name: it.name || it.title || '', stream_id: it.stream_id, stream_icon: it.stream_icon, icon: it.icon, container_extension: it.container_extension, url: it.url });
+    API.addWatched('movies', { key, name: it.name || it.title || '', stream_id: it.stream_id, stream_icon: it.stream_icon, icon: it.icon, container_extension: it.container_extension, url: it.url, adult: isAdultItem(it, 'movies') || undefined });
   }
   function recordSeries(ep) {
     if (!ep || !ep.sid) return; // a playlist episode has no series to come back to
-    API.addWatched('series', { key: 's' + ep.sid, series_id: ep.sid, name: ep.seriesName || '', cover: ep.seriesCover || '' });
+    API.addWatched('series', { key: 's' + ep.sid, series_id: ep.sid, name: ep.seriesName || '', cover: ep.seriesCover || '', adult: ep.adult || undefined });
   }
 
   // "Recently Watched" for one department, without the titles already shown under Continue Watching
@@ -163,7 +179,7 @@ const App = (() => {
         if (url) inCont[url] = true;
       }
     });
-    return API.getWatched(kind).filter(w => {
+    return unlocked(API.getWatched(kind)).filter(w => {
       if (kind === 'series') {
         if (inCont[w.key]) return false;
         if (w.series_id != null && inCont['s' + w.series_id]) return false;
@@ -190,10 +206,11 @@ const App = (() => {
         url: e.url,
         sub: sub,
         series_id: e.sid,
+        adult: e.adult,
         _cont: e
       };
     }
-    return { name: e.name, icon: e.icon, url: e.url, _cont: e };
+    return { name: e.name, icon: e.icon, url: e.url, adult: e.adult, _cont: e };
   }
 
   // ---------- quality grouping ----------
@@ -606,14 +623,14 @@ const App = (() => {
           shown = [{ category_id: '__cats', category_name: tr('All categories'), limit: 1000 }].concat(categories);
         }
         if (kind === 'live') {
-          const rec = API.getRecent();
+          const rec = unlocked(API.getRecent());
           if (rec.length) {
             itemsByCat.__recent = rec;
             shown = [{ category_id: '__recent', category_name: tr('Recently watched'), limit: 20 }].concat(shown);
           }
         }
         if (kind === 'movies' || kind === 'series') {
-          const cont = API.listProgressCollapsed(kind).slice(0, 20).map(contCard);
+          const cont = unlocked(API.listProgressCollapsed(kind)).slice(0, 20).map(contCard);
           const seen = watchedRow(kind, cont);
           if (seen.length) {
             itemsByCat.__rec = seen;
@@ -677,8 +694,15 @@ const App = (() => {
     });
   }
 
+  let pinPassedFor = null; // the item whose PIN was just entered, so the second pass opens it
   function pick(item, kind, list) {
     if (item && item._bento) { openSection(item._bento, true); return; }
+    // an adult title saved in Favorites (or reached any other way) asks for the PIN while the adult lock is on
+    if (item && !item._set && !item.cat && !item._dlAction && Settings.entryLocked && Settings.entryLocked(item) && pinPassedFor !== item) {
+      askPin(() => { pinPassedFor = item; pick(item, kind, list); });
+      return;
+    }
+    pinPassedFor = null;
     if (item._set) { handleSetting(item); return; }
     if (item.cat && Settings.catLocked(item.cat.category_name || item.name)) {
       askPin(() => showCategory(currentKind, item.cat));
@@ -1024,7 +1048,7 @@ const App = (() => {
     UI.clearHero(hero());
     const favCats = [{ category_id: 'fav', category_name: tr('Favorites') }], favMap = { fav: API.getFavs() };
     render(favCats, favMap, 'fav');
-    slides = favMap.fav.slice(0, 6);
+    slides = unlocked(favMap.fav).slice(0, 6); // a locked favourite's poster is not featured in the hero
     slideKind = 'fav';
     slideIdx = 0;
     if (!refocus) startSlideshow(false);
@@ -1093,11 +1117,12 @@ const App = (() => {
     stopSlideshow();
     UI.clearHero(hero());
     const cats = [], map = {};
-    const contMovies = API.listProgressCollapsed('movies').slice(0, 20).map(contCard);
-    const contSeries = API.listProgressCollapsed('series').slice(0, 20).map(contCard);
+    // with the adult lock on, adult titles stay out of these shelves (like locked categories stay out of the rows)
+    const contMovies = unlocked(API.listProgressCollapsed('movies')).slice(0, 20).map(contCard);
+    const contSeries = unlocked(API.listProgressCollapsed('series')).slice(0, 20).map(contCard);
     const movies = contMovies.concat(watchedRow('movies', contMovies));
     const series = contSeries.concat(watchedRow('series', contSeries));
-    const live = API.getRecent();
+    const live = unlocked(API.getRecent());
     if (live.length) { cats.push({ category_id: '__live', category_name: tr('Live TV'), kind: 'live', limit: 20 }); map.__live = live; }
     if (movies.length) { cats.push({ category_id: '__movies', category_name: tr('Movies'), kind: 'movies', limit: 20 }); map.__movies = movies; }
     if (series.length) { cats.push({ category_id: '__series', category_name: tr('Series'), kind: 'series', limit: 20 }); map.__series = series; }

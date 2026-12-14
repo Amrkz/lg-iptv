@@ -210,8 +210,14 @@ const API = (() => {
     }
     const action = kind === 'live' ? 'get_live_categories' : kind === 'movies' ? 'get_vod_categories' : 'get_series_categories';
     // a provider with no categories answers with an empty list or nothing; that is not an error
-    return cachedList('c:' + kind, () => xtreamGet(action).then(v => asList(v) || []));
+    return cachedList('c:' + kind, () => xtreamGet(action).then(v => asList(v) || [])).then(list => {
+      list.forEach(x => { if (x && x.category_id != null) catNames[kind + ':' + x.category_id] = x.category_name || ''; });
+      return list;
+    });
   }
+  // the name of a category already listed this session ('' when unknown); used to mark adult titles when saved
+  const catNames = {};
+  function categoryName(kind, id) { return catNames[kind + ':' + id] || ''; }
 
   // Errors are passed on, so the screen can say what went wrong. An empty shelf looks like "no movies".
   function getStreams(kind, catId) {
@@ -801,6 +807,6 @@ const API = (() => {
   }
   ensureProxy();
 
-  return { getWatched, addWatched, imgUrl, clearLists, norm, getAll, search, searchKind, getShortEpg, getArchiveGuide, catchupUrls, hasArchive, pref, getIntro, setIntro, getVodInfoCached, getRecent, addRecent, progressMap, getProgress, saveProgress, removeProgress, listProgress, listProgressCollapsed, parseServer, getLast, liveAltUrl, xtreamLogin, m3uLogin, ensureLoaded, getConfig, clearConfig, getCategories, getStreams, streamUrl, getSeriesInfo, getVodInfo, getFavs, toggleFav, isFav, proxyUrl, get proxyPort() { return proxyPort; }, get proxyToken() { return proxyToken; }, get proxyError() { return proxyError; } };
+  return { categoryName, getWatched, addWatched, imgUrl, clearLists, norm, getAll, search, searchKind, getShortEpg, getArchiveGuide, catchupUrls, hasArchive, pref, getIntro, setIntro, getVodInfoCached, getRecent, addRecent, progressMap, getProgress, saveProgress, removeProgress, listProgress, listProgressCollapsed, parseServer, getLast, liveAltUrl, xtreamLogin, m3uLogin, ensureLoaded, getConfig, clearConfig, getCategories, getStreams, streamUrl, getSeriesInfo, getVodInfo, getFavs, toggleFav, isFav, proxyUrl, get proxyPort() { return proxyPort; }, get proxyToken() { return proxyToken; }, get proxyError() { return proxyError; } };
 })();
 window.API = API;

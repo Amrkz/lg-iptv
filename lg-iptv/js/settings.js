@@ -392,11 +392,20 @@ const Settings = (() => {
   // Names a viewer would call adult. A word boundary (\b) cannot sit after "+", so "18+" never matched before.
   const ADULT_EN = /(^|[^a-z0-9])(adults?(?!\s+swim)|xxx|porn\w*|nsfw|erotic\w*|hentai|playboy|18\s*\+|\+\s*18|18\s*plus)(?![a-z0-9])/i;
   const ADULT_AR = /(\u0627\u0628\u0627\u062d\u064a|\u0625\u0628\u0627\u062d\u064a|\u0644\u0644\u0643\u0628\u0627\u0631)/;
-  function catLocked(name) {
-    if (!get('pinOn')) return false;
-    if (!get('lockAdult')) return false;
+  function isAdultName(name) {
     const n = String(name || '');
-    return ADULT_EN.test(n) || ADULT_AR.test(n);
+    return !!n && (ADULT_EN.test(n) || ADULT_AR.test(n));
+  }
+  function adultLockOn() { return !!get('pinOn') && !!get('lockAdult'); }
+  function catLocked(name) {
+    return adultLockOn() && isAdultName(name);
+  }
+  // A saved title (favourite, Recent, Continue Watching, Recently Watched): locked when it was saved from an
+  // adult category (adult: true), or its own name looks adult. Older entries have no mark, so the name decides.
+  function entryLocked(e) {
+    if (!e || !adultLockOn()) return false;
+    const c = e._cont || {};
+    return e.adult === true || c.adult === true || isAdultName(e.name) || isAdultName(e.sname) || isAdultName(e.seriesName) || isAdultName(c.sname);
   }
 
   function hlsBufferOpts(isLive) {
@@ -538,7 +547,7 @@ const Settings = (() => {
     VERSION, DEF, THEMES, get, set, all, applyAll, build, cycle, toggle,
     exportBackup, importBackup, resetAll, clearCache,
     getProfiles, saveProfiles, rememberProfile, currentProfileId, setCurrentProfileId,
-    pinOk, pinGuarded, pinLockLeft, catLocked, hlsBufferOpts,
+    pinOk, pinGuarded, pinLockLeft, catLocked, isAdultName, entryLocked, hlsBufferOpts,
     themeMeta, themeLabel, applyTheme, syncFrost, cycleTheme
   };
 })();
