@@ -180,7 +180,8 @@ function originOk(origin) {
   if (o === 'null' || /^file:/i.test(o)) return 'ok';
   if (/^https?:\/\//i.test(o)) {
     if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(o)) return 'ok';
-    if (o.indexOf('kayaniptv') >= 0) return 'ok';
+    // the host name itself must be kayaniptv or a sub-domain of it ("evilkayaniptv.example" is not)
+    if (/^https?:\/\/([a-z0-9-]+\.)*kayaniptv(\.[a-z0-9-]+)*(:\d+)?$/i.test(o)) return 'ok';
     return 'reject';
   }
   return 'ok';
@@ -283,17 +284,21 @@ function dls() {
 
 function readBody(req, cb) {
   var chunks = [], size = 0;
+  var finished = false;
+  function once(data) { if (finished) return; finished = true; cb(data); }
   req.on('data', function (c) {
     size += c.length;
     if (size < 200000) chunks.push(c);
+    if (size > 2000000) { once({}); try { req.destroy(); } catch (e) { /* ignore */ } } // nobody posts 2 MB of JSON here
   });
   req.on('end', function () {
     var raw = Buffer.concat(chunks).toString('utf8');
     var data = {};
     try { data = raw ? JSON.parse(raw) : {}; } catch (e) { data = {}; }
-    cb(data);
+    if (!data || typeof data !== 'object') data = {};
+    once(data);
   });
-  req.on('error', function () { cb({}); });
+  req.on('error', function () { once({}); });
 }
 
 function json(res, code, obj) {
@@ -416,11 +421,15 @@ function onRequest(req, res) {
     if (code >= 400 || playlist) {
       var chunks = [];
       var size = 0;
+      var tooBig = false;
       up.on('data', function (c) {
         size += c.length;
         if (size < 1500000) chunks.push(c);
+        else tooBig = true;
       });
       up.on('end', function () {
+        // a playlist cut short would play the first part and then stop: refuse it instead
+        if (tooBig && code < 400) { res.writeHead(502, { 'Content-Type': 'text/plain' }); res.end('playlist too large'); return; }
         var buf = Buffer.concat(chunks);
         if (code >= 400) {
           // what the provider said, so a refusal can be read back from the log (login masked)
@@ -435,6 +444,9 @@ function onRequest(req, res) {
         res.end(text);
       });
       up.on('error', function () {
+        if (!res.headersSent) { res.writeHead(502); res.end(); }
+      });
+      up.on('aborted', function () {
         if (!res.headersSent) { res.writeHead(502); res.end(); }
       });
       return;
@@ -456,6 +468,12 @@ function onRequest(req, res) {
     var stop = function () { if (up.destroy) up.destroy(); };
     req.on('close', stop);
     res.on('close', stop);
+    // pipe() never ends the answer when the provider cuts the connection: the player would wait for
+    // ever on a movie that has stopped. Closing it lets the player see the break and reconnect.
+    var cut = function () { try { res.destroy(); } catch (e) { /* ignore */ } };
+    up.on('error', cut);
+    up.on('aborted', cut);
+    res.on('error', stop);
   }, wait);
 }
 

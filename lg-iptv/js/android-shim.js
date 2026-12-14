@@ -136,11 +136,22 @@
 
     function notify() { listeners.forEach(function (fn) { try { fn({ jobs: jobs, space: space }); } catch (e) {} }); }
 
+    // The app's Downloads screen reads name, icon, bytes and total (the same fields the TV helper uses).
+    function normalise(j) {
+      j.name = j.name || j.title || '';
+      j.icon = j.icon || j.poster || '';
+      j.bytes = j.received || j.bytes || 0;
+      if (j.status === 'cancelled') j.status = 'canceled';
+      return j;
+    }
     function loadMeta() {
-      try { jobs = JSON.parse(localStorage.getItem(META_KEY) || '[]') || []; }
+      try { jobs = (JSON.parse(localStorage.getItem(META_KEY) || '[]') || []).map(normalise); }
       catch (e) { jobs = []; }
+      // a page that was closed mid-download left a job that is not running any more
+      jobs.forEach(function (j) { if (j.status === 'running' || j.status === 'queued') j.status = 'paused'; });
     }
     function saveMeta() {
+      jobs.forEach(function (j) { j.bytes = j.received || 0; });
       try { localStorage.setItem(META_KEY, JSON.stringify(jobs)); } catch (e) {}
       notify();
     }
@@ -269,7 +280,7 @@
           });
         });
       }).catch(function (err) {
-        if (job._cancel) { job.status = 'cancelled'; }
+        if (job._cancel) { job.status = 'canceled'; }
         else if (job._paused) { job.status = 'paused'; }
         else { job.status = 'error'; job.error = String(err && err.message || err); }
         saveMeta();
@@ -302,38 +313,38 @@
 
     function start(meta, force) {
       meta = meta || {};
-      if (!meta.url) return Promise.resolve({ ok: false, reason: 'no url' });
+      if (!meta.url) return Promise.resolve({ ok: false, block: true, reason: 'badurl' });
       var existing = jobByUrl(meta.url);
-      if (existing && existing.status === 'done' && !force) return Promise.resolve({ ok: true, job: existing, reason: 'exists' });
-      if (existing && (existing.status === 'running' || existing.status === 'paused') && !force) {
-        return Promise.resolve({ ok: true, job: existing, reason: 'active' });
+      if (existing && (existing.status === 'done' || existing.status === 'running' || existing.status === 'queued')) {
+        return Promise.resolve({ ok: true, job: existing, already: true });
       }
       return refreshSpace().then(function () {
-        // Warn if free space looks tight (< 500 MB) unless force
+        // The answer uses the same shape as the TV helper, which is what the app reads:
+        // ok + warn + reason ('unknown' = the size of the file is not known here), job.
         var needWarn = space.free && space.free < 500 * 1024 * 1024;
         if (needWarn && !force && !meta.force) {
-          return { ok: false, reason: 'low-space', free: space.free, freeLabel: fmtBytes(space.free) };
+          return { ok: true, warn: true, reason: 'unknown', need: 0, free: space.free };
         }
-        var job = existing && force ? existing : {
-          id: uid(),
-          url: meta.url,
-          title: meta.title || 'Download',
-          subtitle: meta.subtitle || '',
-          kind: meta.kind || 'movie',
-          poster: meta.poster || '',
-          status: 'queued',
-          received: 0,
-          total: 0,
-          pct: 0,
-          created: Date.now()
-        };
+        // an earlier try (paused, failed or cancelled) is reused: a second job object would run
+        // without ever being in the list
+        var job = existing || { id: uid(), url: meta.url, created: Date.now() };
+        job.name = meta.name || meta.title || job.name || 'Download';
+        job.icon = meta.icon || meta.poster || job.icon || '';
+        job.kind = meta.kind || job.kind || 'movies';
+        job.seriesId = meta.seriesId || job.seriesId || '';
+        job.seriesName = meta.seriesName || job.seriesName || '';
+        job.season = meta.season || job.season || '';
+        job.ep = meta.ep || job.ep || '';
+        job.status = 'queued';
+        job.error = '';
+        job.received = 0;
+        job.total = 0;
+        job.pct = 0;
+        job.ts = Date.now();
         job.ext = guessExt(meta.url, meta);
         job._paused = false;
         job._cancel = false;
-        if (!existing || force) {
-          if (existing) jobs = jobs.filter(function (j) { return j.id !== existing.id; });
-          jobs.unshift(job);
-        }
+        if (!existing) jobs.unshift(job);
         saveMeta();
         // Fire and forget download
         downloadToFile(job);
@@ -341,22 +352,29 @@
       });
     }
 
-    function pause(id) {
+        function pause(id) {
       var j = jobs.filter(function (x) { return x.id === id; })[0];
       if (j) { j._paused = true; j.status = 'paused'; saveMeta(); }
       return Promise.resolve({ ok: true });
     }
     function resume(id) {
       var j = jobs.filter(function (x) { return x.id === id; })[0];
-      if (j && j.status === 'paused') {
+      if (j && (j.status === 'paused' || j.status === 'error')) {
         j._paused = false;
+        j._cancel = false;
         downloadToFile(j);
       }
       return Promise.resolve({ ok: true });
     }
     function cancel(id) {
       var j = jobs.filter(function (x) { return x.id === id; })[0];
-      if (j) { j._cancel = true; j.status = 'cancelled'; saveMeta(); }
+      if (j) {
+        j._cancel = true;
+        j.status = 'canceled';
+        jobs = jobs.filter(function (x) { return x.id !== id; }); // a cancelled download leaves the list
+        saveMeta();
+        if (j.path && fs()) fs().deleteFile({ path: j.path, directory: Directory.DATA }).catch(function () {});
+      }
       return Promise.resolve({ ok: true });
     }
     function remove(id) {
@@ -370,7 +388,8 @@
     }
 
     function refresh() {
-      loadMeta();
+      // the jobs in memory are the live ones (a running download updates its own object); they are
+      // loaded from storage once, at start. Reloading here replaced them with copies that never progress.
       return refreshSpace().then(function () { return { jobs: jobs, space: space }; });
     }
 

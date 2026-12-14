@@ -1,0 +1,30 @@
+/* TV readability floor (3 m viewing on a 1080p TV).
+   Loaded last, so it raises the smallest text without editing the rules it overrides.
+   Sizes: nothing a viewer must read is below 20 px, and running text is at least 22 px.
+   Colours: dim secondary text is lifted, but theme-specific colours (html[data-theme="..."] rules) still win. */
+
+/* colour-key hint under the top bar (was 18 px #8e8e98) */
+html .hint { font-size: 22px; color: #b4b4be; }
+
+/* sign-in field labels (was 20 px) */
+html .form label { font-size: 22px; }
+
+/* card second line: channel number / year / episode (was 17-18 px) */
+html .card .title .sub { font-size: 20px; color: #d6d6dc; }
+
+/* quality and download badges on cards (was 16-18 px) */
+html .card .qual, html .card .dl-badge { font-size: 20px; }
+
+/* the small kicker above the hero title and the Up Next card (was 20-21 px) */
+html .hero-kicker, html .up-kicker { font-size: 22px; }
+
+/* drawer rows: programme times, channel "Now playing", theme blurbs (was 20 px) */
+html .d-item .d-sub, html .theme-picker-list .d-item .d-sub { font-size: 22px; }
+
+/* player button labels (was 21 px) */
+html #player .plabel { font-size: 22px; }
+
+/* the hint sits over the hero picture in some themes: give it its own backing so it reads on any artwork */
+html .hint { padding: 7px 16px; border-radius: 22px; background: rgba(12, 12, 14, 0.62); }
+html[data-theme="neo"] .hint, html[data-theme="swiss"] .hint, html[data-theme="skeuo"] .hint, html[data-theme="clay"] .hint { background: rgba(255, 255, 255, 0.82); }
+html[data-theme="clay"] .hint { color: #4d5568; } /* was #7a8499, too faint on the pastel panel */

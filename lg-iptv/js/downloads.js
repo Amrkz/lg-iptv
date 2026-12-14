@@ -31,7 +31,12 @@ const Downloads = (() => {
       method: o.method || 'GET',
       headers: o.body ? { 'Content-Type': 'application/json' } : undefined,
       body: o.body ? JSON.stringify(o.body) : undefined
-    }).then(r => r.json().catch(() => ({})));
+    }).then(r => {
+      // a refused token (the helper restarted and made a new one) must fall through to the service bus
+      // instead of being read as an empty answer
+      if (r.status === 401 || r.status === 403) throw new Error('refused');
+      return r.json().catch(() => ({}));
+    });
   }
 
   function luna(cmd, payload) {
@@ -72,14 +77,24 @@ const Downloads = (() => {
     }).catch(() => cache);
   }
 
+  // one polling loop at a time: a loop belongs to a generation, and stopping starts a new one
+  let pollGen = 0;
   function startPolling() {
     if (pollTimer) return;
-    const tick = () => { refresh().then(() => { pollTimer = setTimeout(tick, 1500); }); };
+    const gen = ++pollGen;
+    pollTimer = true; // a refresh is in flight
+    const tick = () => {
+      refresh().then(() => {
+        if (gen !== pollGen || !listeners.length) return; // stopped while the answer was on its way
+        pollTimer = setTimeout(tick, 1500);
+      });
+    };
     tick();
   }
 
   function stopPolling() {
-    clearTimeout(pollTimer);
+    pollGen++;
+    if (pollTimer && pollTimer !== true) clearTimeout(pollTimer);
     pollTimer = null;
   }
 

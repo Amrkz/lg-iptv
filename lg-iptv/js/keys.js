@@ -98,8 +98,13 @@ document.addEventListener('webOSRelaunch', () => {
 });
 
 // Arrow keys move one station at a time. A resting pointer must not refocus whatever scrolls underneath it.
-let pointerAim = false;
-document.addEventListener('pointermove', () => { pointerAim = true; }, true);
+let pointerAim = false, aimX = -1, aimY = -1;
+// The Magic Remote shakes a few pixels while it rests in a hand: only a real move hands control back to the pointer.
+document.addEventListener('pointermove', (e) => {
+  if (aimX >= 0 && Math.abs(e.clientX - aimX) < 8 && Math.abs(e.clientY - aimY) < 8) return;
+  aimX = e.clientX; aimY = e.clientY;
+  pointerAim = true;
+}, true);
 document.addEventListener('mousedown', () => { pointerAim = true; }, true);
 window.pointerAiming = () => pointerAim;
 
@@ -137,6 +142,8 @@ document.addEventListener('keydown', (e) => {
   }
 
   if ((k === KEYS.RED || k === KEYS.GREEN || k === KEYS.BLUE) && window.App && App.onColor && App.onColor(k)) { e.preventDefault(); return; }
+  // Play / Play-Pause on the home screen: the live channel watched last
+  if ((k === KEYS.PLAY || k === KEYS.PLAY_PAUSE) && window.App && App.playLastChannel && App.playLastChannel()) { e.preventDefault(); return; }
 
   const map = { 37: 'LEFT', 38: 'UP', 39: 'RIGHT', 40: 'DOWN' };
   const dir = map[k];

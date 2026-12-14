@@ -2,6 +2,8 @@
 const API = (() => {
   let cfg = null;
   let m3uItems = null;
+  let m3uLoading = null;
+  let gen = 0; // bumped by every login change, so a playlist that was still loading for the old login is dropped
 
   const store = (k, v) => { try { localStorage.setItem('iptv_' + k, JSON.stringify(v)); } catch (e) { /* quota/private mode */ } };
   const load = (k) => { try { return JSON.parse(localStorage.getItem('iptv_' + k)); } catch (e) { return null; } };
@@ -61,6 +63,10 @@ const API = (() => {
     store('last', last);
   }
   function getLast() { return load('last') || {}; }
+  // "Sign out and forget": the remembered server / username / playlist and the favourites go
+  function forgetLogin() {
+    try { localStorage.removeItem('iptv_last'); localStorage.removeItem('iptv_favs'); } catch (e) {}
+  }
 
   function xtreamLogin(serverInput, user, pass) {
     const parsed = parseServer(serverInput);
@@ -89,7 +95,7 @@ const API = (() => {
     return fetchText(url).then(text => {
       const items = parseM3U(text);
       if (!items.length) throw new Error(tr('No channels found in playlist'));
-      clearSessionCaches();
+      clearSessionCaches(); // a new login: nothing of the old one stays (this also drops a playlist still loading)
       m3uItems = items;
       cfg = { type: 'm3u', url };
       store('cfg', cfg);
@@ -102,14 +108,24 @@ const API = (() => {
   function ensureLoaded() {
     const c = getConfig();
     if (c && c.type === 'm3u' && !m3uItems) {
-      return fetchText(c.url).then(text => { m3uItems = parseM3U(text); });
+      // one download even when several screens ask at once (search asks for three kinds together)
+      if (!m3uLoading) {
+        const my = gen;
+        const p = fetchText(c.url).then(text => {
+          if (my === gen) m3uItems = parseM3U(text);
+          if (m3uLoading === p) m3uLoading = null;
+        }, e => { if (m3uLoading === p) m3uLoading = null; throw e; });
+        m3uLoading = p;
+      }
+      return m3uLoading;
     }
     return Promise.resolve();
   }
 
   function xtreamGet(action, extra) {
     const c = getConfig();
-    if (!c || !c.server || c.user == null || c.pass == null) return Promise.reject(new Error(tr('Could not restore session')));
+    if (!c || c.type !== 'xtream') return Promise.reject(new Error(tr('Fill in server, username and password'))); // signed out meanwhile
+    if (!c.server || c.user == null || c.pass == null) return Promise.reject(new Error(tr('Could not restore session')));
     return fetchJson(`${c.server}/player_api.php?username=${encodeURIComponent(c.user)}&password=${encodeURIComponent(c.pass)}&action=${action}${extra || ''}`);
   }
 
@@ -119,30 +135,73 @@ const API = (() => {
     return 'live';
   }
 
+  // One pass over the text with indexOf: no split into a line array, no regex per line.
+  // The output is the same as the regex version it replaced (api.test.js compares the two on edge cases
+  // and a 20k-entry playlist); it is about 2x faster (20k entries: 458 -> 225 ms at 6x CPU, ~520 ms on the TV before).
+  function m3uAttr(line, name) { // the value of name="..." (first occurrence), or null
+    const at = line.indexOf(name + '="');
+    if (at < 0) return null;
+    const from = at + name.length + 2;
+    const end = line.indexOf('"', from);
+    return end < 0 ? null : line.substring(from, end);
+  }
+  function m3uTitle(line) {
+    // the title is everything after the first comma that is not inside a quoted attribute
+    let k = 0;
+    for (;;) {
+      const comma = line.indexOf(',', k), quote = line.indexOf('"', k);
+      if (comma < 0) return null;
+      if (quote < 0 || comma < quote) {
+        let t = line.substring(comma + 1);
+        if (t.indexOf('"') >= 0) t = t.replace(/"[^"]*"/g, '""'); // quoted text in a title was always blanked
+        return t;
+      }
+      const close = line.indexOf('"', quote + 1);
+      if (close < 0) { // a lone quote is plain text
+        k = quote + 1;
+        continue;
+      }
+      k = close + 1;
+    }
+  }
   function parseM3U(text) {
-    const lines = text.split(/\r?\n/);
     const items = [];
-    let cur = null;
-    lines.forEach(line => {
-      line = line.trim();
-      if (line.indexOf('#EXTINF') === 0) {
-        // blank out quoted attributes first, so the title is everything after the first remaining comma
-        const nameMatch = line.replace(/"[^"]*"/g, '""').match(/,(.*)$/);
-        const logoMatch = line.match(/tvg-logo="([^"]*)"/);
-        const groupMatch = line.match(/group-title="([^"]*)"/);
-        cur = {
-          name: nameMatch && nameMatch[1].trim() ? nameMatch[1].trim() : tr('Unknown'),
-          icon: logoMatch ? logoMatch[1] : '',
-          group: groupMatch && groupMatch[1] ? groupMatch[1] : tr('Other'),
-          url: ''
-        };
-      } else if (line && line.charAt(0) !== '#' && cur) {
+    const n = text.length;
+    let cur = null, extgrp = '', pos = 0;
+    while (pos <= n) {
+      let nl = text.indexOf('\n', pos);
+      if (nl < 0) nl = n;
+      const line = text.substring(pos, nl).trim();
+      pos = nl + 1;
+      if (!line) continue;
+      if (line.charCodeAt(0) === 35) { // '#'
+        if (line.indexOf('#EXTGRP:') === 0) {
+          extgrp = line.slice(8).trim();
+          if (cur && !cur.titled && extgrp) cur.group = extgrp; // the tag may also come after #EXTINF
+        } else if (line.indexOf('#EXTINF') === 0) {
+          const title = m3uTitle(line);
+          const name = title !== null ? title.trim() : '';
+          const logo = m3uAttr(line, 'tvg-logo');
+          const group = m3uAttr(line, 'group-title');
+          const id = m3uAttr(line, 'tvg-id');
+          cur = {
+            name: name || tr('Unknown'),
+            icon: logo !== null ? logo : '',
+            group: group || extgrp || tr('Other'),
+            titled: !!group,
+            tvg: id !== null ? id : '', // the XMLTV channel id
+            url: ''
+          };
+        }
+      } else if (cur) {
         cur.url = line;
         cur.type = classify(line);
+        delete cur.titled;
         items.push(cur);
         cur = null;
+        extgrp = '';
       }
-    });
+    }
     return items;
   }
 
@@ -150,19 +209,33 @@ const API = (() => {
 
   // Lists stay in memory for a while, and two screens asking for the same list share one request.
   // A failed request is not kept, so the next visit asks again.
+  // Some panels answer a list as an object keyed by id ({"12": {...}, "15": {...}}). Anything else that is not a list stays an error.
+  function asList(v) {
+    if (Array.isArray(v)) return v;
+    if (!v || typeof v !== 'object') return null;
+    const keys = Object.keys(v);
+    if (!keys.length) return null;
+    for (let i = 0; i < keys.length; i++) if (!/^\d+$/.test(keys[i]) || !v[keys[i]] || typeof v[keys[i]] !== 'object') return null;
+    return keys.map(k => v[k]);
+  }
   const LIST_TTL = 10 * 60 * 1000;
   const listCache = {};
   function cachedList(key, make) {
     const hit = listCache[key];
     if (hit && Date.now() - hit.t < LIST_TTL) return hit.p;
-    const p = make().then(v => {
-      if (!Array.isArray(v)) throw new Error(tr('The provider did not send a list'));
-      return v;
-    }).catch(e => { delete listCache[key]; throw e; });
-    listCache[key] = { t: Date.now(), p };
-    return p;
+    const entry = { t: Date.now(), p: null };
+    // only drop our own entry: a newer request for the same list may have replaced it meanwhile
+    entry.p = make().then(v => {
+      const l = asList(v);
+      if (!l) throw new Error(tr('The provider did not send a list'));
+      return l;
+    }).catch(e => { if (listCache[key] === entry) delete listCache[key]; throw e; });
+    listCache[key] = entry;
+    return entry.p;
   }
-  function clearLists() { Object.keys(listCache).forEach(k => { delete listCache[k]; }); m3uItems = null; } // M3U is fetched again too
+  function clearLists() { Object.keys(listCache).forEach(k => { delete listCache[k]; }); Object.keys(allCache).forEach(k => { delete allCache[k]; }); m3uItems = null; m3uLoading = null; gen++; // M3U is fetched again too
+    Object.keys(epgCache).forEach(k => { delete epgCache[k]; }); Object.keys(vodInfoCache).forEach(k => { delete vodInfoCache[k]; }); guide = null; // ids belong to one provider
+  }
 
   function getCategories(kind) {
     const c = getConfig();
@@ -176,13 +249,20 @@ const API = (() => {
     }
     const action = kind === 'live' ? 'get_live_categories' : kind === 'movies' ? 'get_vod_categories' : 'get_series_categories';
     // a provider with no categories answers with an empty list or nothing; that is not an error
-    return cachedList('c:' + kind, () => xtreamGet(action).then(v => (Array.isArray(v) ? v : [])));
+    return cachedList('c:' + kind, () => xtreamGet(action).then(v => asList(v) || [])).then(list => {
+      list.forEach(x => { if (x && x.category_id != null) catNames[kind + ':' + x.category_id] = x.category_name || ''; });
+      return list;
+    });
   }
+  // the name of a category already listed this session ('' when unknown); used to mark adult titles when saved
+  const catNames = {};
+  function categoryName(kind, id) { return catNames[kind + ':' + id] || ''; }
 
   // Errors are passed on, so the screen can say what went wrong. An empty shelf looks like "no movies".
   function getStreams(kind, catId) {
     const c = getConfig();
     if (!c) return Promise.resolve([]);
+    scheduleWarm();
     const all = !catId || catId === 'all';
     if (c.type === 'm3u') {
       return Promise.resolve(m3uOf(kind).filter(i => all || i.group === catId));
@@ -224,39 +304,131 @@ const API = (() => {
   function getVodInfo(id) { return xtreamGet('get_vod_info', `&vod_id=${encodeURIComponent(id)}`); }
 
   // ---------- whole-catalog lists (for search) ----------
-  // Fetched once per kind on first search, then kept in memory.
+  // Fetched once per kind on first search (or reused from the "all" shelf), then kept in memory only:
+  // a big panel's lists are megabytes, too much for localStorage.
   const allCache = {};
   function getAll(kind) {
     const c = getConfig();
     if (!c) return Promise.resolve([]);
-    if (c.type === 'm3u') return Promise.resolve(m3uOf(kind));
+    if (c.type === 'm3u') return ensureLoaded().then(() => m3uOf(kind));
     if (allCache[kind]) return allCache[kind];
+    const hit = listCache['s:' + kind + ':all'];
     const action = kind === 'live' ? 'get_live_streams' : kind === 'movies' ? 'get_vod_streams' : 'get_series';
-    allCache[kind] = xtreamGet(action).then(l => (Array.isArray(l) ? l : [])).catch(e => { delete allCache[kind]; throw e; });
-    return allCache[kind];
+    const mine = (hit ? hit.p : xtreamGet(action)).then(l => asList(l) || []).catch(e => { if (allCache[kind] === mine) delete allCache[kind]; throw e; });
+    allCache[kind] = mine;
+    return mine;
   }
 
-  // fold case, Arabic letter variants and diacritics, so "اخبار" also finds "أخبار"
+  // ---------- search warm-up ----------
+  // The first search used to download the three whole lists and normalise every name in one go (on the TV ~115 ms per
+  // 10k items to parse and ~160 ms per 20k names to normalise, with keys blocked). Now, a few seconds after the first
+  // shelves load and while no key is being pressed, the lists are fetched one at a time and their names normalised in
+  // short slices, so a search only scans.
+  const WARM_DELAY = 8000, WARM_QUIET = 1500, WARM_SLICE_MS = 20;
+  let warmTimer = null, warmGen = -1, lastInput = 0;
+  try {
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      ['keydown', 'mousemove', 'wheel'].forEach(ev => document.addEventListener(ev, () => { lastInput = Date.now(); }, { capture: true, passive: true }));
+    }
+  } catch (e) {}
+  function quiet() { // resolves once no key or pointer move came for WARM_QUIET ms
+    return new Promise(resolve => {
+      const check = () => { const left = WARM_QUIET - (Date.now() - lastInput); if (left <= 0) resolve(); else setTimeout(check, Math.max(100, left)); };
+      check();
+    });
+  }
+  function normInSlices(list) {
+    return new Promise(resolve => {
+      let i = 0;
+      const slice = () => {
+        const t0 = Date.now();
+        while (i < list.length && Date.now() - t0 < WARM_SLICE_MS) {
+          for (let k = 0; k < 250 && i < list.length; k++, i++) {
+            const it = list[i];
+            if (it && it._n === undefined) it._n = norm(it.name || it.title);
+          }
+        }
+        if (i < list.length) setTimeout(slice, 0); else resolve();
+      };
+      slice();
+    });
+  }
+  function warmSearch() {
+    const c = getConfig();
+    if (!c) return Promise.resolve();
+    const my = gen;
+    const still = () => my === gen && getConfig() === c;
+    return ['live', 'movies', 'series'].reduce((p, kind) => p.then(() => {
+      if (!still()) return null;
+      return quiet().then(() => (still() ? getAll(kind) : null)).then(list => (list && still() ? normInSlices(list) : null), () => null);
+    }), Promise.resolve());
+  }
+  function scheduleWarm() {
+    if (warmTimer || warmGen === gen) return;
+    warmGen = gen;
+    warmTimer = setTimeout(() => { warmTimer = null; warmSearch(); }, WARM_DELAY);
+  }
+
+  // Fold case, Arabic letter variants, diacritics and tatweel, so "اخبار" also finds "أخبارُ".
+  // Punctuation becomes a space so "S01-E02" and "news|hd" split into words.
   function norm(str) {
     return String(str || '').toLowerCase()
-      .replace(/[ً-ْـ]/g, '')
-      .replace(/[أإآ]/g, 'ا')
-      .replace(/ة/g, 'ه')
-      .replace(/ى/g, 'ي')
+      .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
+      .replace(/[\u0623\u0625\u0622\u0671]/g, '\u0627')
+      .replace(/\u0629/g, '\u0647')
+      .replace(/\u0649/g, '\u064A')
+      .replace(/[\u060C\u061B\u061F.,;:!?|\/\\()\[\]{}<>"'`~@#$%^&*+=_\-\u2013\u2014]+/g, ' ')
       .replace(/\s+/g, ' ').trim();
   }
 
-  function search(q) {
-    const n = norm(q);
-    const kinds = ['live', 'movies', 'series'];
-    return Promise.all(kinds.map(k => getAll(k).catch(() => []))).then(lists => {
+  // 0 = the name starts with the query, 1 = every word matches a whole word or a word start,
+  // 2 = the words are only found inside other words. Lower ranks first, then shorter names.
+  function rank(n, q, words) {
+    if (n.indexOf(q) === 0) return 0;
+    const padded = ' ' + n;
+    for (let i = 0; i < words.length; i++) if (padded.indexOf(' ' + words[i]) < 0) return 2;
+    return 1;
+  }
+
+  // Lock names of a kind's categories, so a PIN-locked category never leaks into search.
+  function lockedCats(kind) {
+    const c = getConfig();
+    if (!c || !window.Settings || !Settings.catLocked) return Promise.resolve(null);
+    return getCategories(kind).then(cats => {
       const out = {};
-      kinds.forEach((k, i) => {
-        out[k] = lists[i].filter(it => {
-          if (it._n === undefined) it._n = norm(it.name || it.title); // normalise once per item
-          return it._n.indexOf(n) >= 0;
-        }).slice(0, 60);
-      });
+      cats.forEach(x => { if (Settings.catLocked(x.category_name)) out[String(x.category_id)] = true; });
+      return out;
+    }).catch(() => null);
+  }
+
+  // One kind: { items (best first, up to `max`), total }. Every word of the query must match (AND).
+  function searchKind(kind, q, max) {
+    const n = norm(q);
+    const words = n.split(' ').filter(Boolean);
+    if (!words.length) return Promise.resolve({ items: [], total: 0 });
+    return Promise.all([getAll(kind), lockedCats(kind)]).then(r => {
+      const list = r[0], locked = r[1];
+      const hits = [];
+      for (let i = 0; i < list.length; i++) {
+        const it = list[i];
+        if (it._n === undefined) it._n = norm(it.name || it.title); // normalise once per item
+        const s = it._n;
+        let ok = true;
+        for (let w = 0; w < words.length; w++) if (s.indexOf(words[w]) < 0) { ok = false; break; }
+        if (!ok) continue;
+        if (locked && locked[String(it.category_id != null ? it.category_id : it.group)]) continue;
+        hits.push({ it: it, r: rank(s, n, words) });
+      }
+      hits.sort((a, b) => a.r - b.r || a.it._n.length - b.it._n.length);
+      return { items: hits.slice(0, max || 300).map(h => h.it), total: hits.length };
+    });
+  }
+
+  function search(q) {
+    const kinds = ['live', 'movies', 'series'];
+    return Promise.all(kinds.map(k => searchKind(k, q, 60).catch(() => ({ items: [], total: 0 })))).then(lists => {
+      const out = {};
+      kinds.forEach((k, i) => { out[k] = lists[i].items; });
       return out;
     });
   }
@@ -283,20 +455,159 @@ const API = (() => {
       archive: e.archive, now: e.now
     };
   }
-  function getShortEpg(streamId) {
-    const c = getConfig();
-    if (!c || c.type !== 'xtream' || !streamId) return Promise.resolve([]);
-    const key = streamId + ':' + epgOffsetMs();
-    const hit = epgCache[key];
-    if (hit && Date.now() - hit.t < 120000) return hit.p;
-    const p = xtreamGet('get_short_epg', `&stream_id=${encodeURIComponent(streamId)}&limit=2`).then(r => {
+
+  // ---- XMLTV guide (Settings: "EPG source URL"). Blank = the provider's own guide. ----
+  // The guide is one big file: it is fetched once, cut down to the programmes around now, and kept for half an hour.
+  // A guide that cannot be loaded is not asked for again for five minutes, and the provider's guide is used instead.
+  const GUIDE_TTL = 30 * 60 * 1000, GUIDE_FAIL_TTL = 5 * 60 * 1000;
+  let guide = null; // { url, t, ok, p }
+  function epgSource() {
+    try { return (window.Settings && Settings.get && String(Settings.get('epgUrl') || '').trim()) || ''; } catch (e) { return ''; }
+  }
+  function xmlText(s) {
+    return String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (m, t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'))
+      .replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (m, e) => {
+        e = e.toLowerCase();
+        if (e === 'amp') return '&'; if (e === 'lt') return '<'; if (e === 'gt') return '>'; if (e === 'quot') return '"'; if (e === 'apos') return "'";
+        const n = e.charAt(1) === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        try { return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : ''; } catch (err) { return ''; }
+      }).trim();
+  }
+  // "20270115080000 +0300" -> ms since the epoch (no offset means UTC, as XMLTV says)
+  function xmltvTime(s) {
+    const m = String(s || '').match(/^\s*(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*(?:([+-])(\d{2}):?(\d{2}))?/);
+    if (!m) return 0;
+    let t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], m[6] ? +m[6] : 0);
+    if (m[7]) t -= (m[7] === '-' ? -1 : 1) * ((+m[8]) * 60 + (+m[9])) * 60000;
+    return t;
+  }
+  // The guide is read piece by piece as it downloads: each complete <programme> is kept only if it is near now,
+  // so the whole file (often 50 MB+) is never held as one string, and the page gets a turn between pieces.
+  // Parsing a 12 MB guide in one go blocked the TV for ~1 s (a 50 MB guide: ~4 s).
+  function xmltvReader() {
+    const now = Date.now();
+    const from = now - 3600000, to = now + 36 * 3600000;
+    const idx = {};
+    let n = 0, buf = '';
+    // a kept title would otherwise point into the piece of the file it was cut from and keep that piece alive
+    const own = (s) => (' ' + s).slice(1);
+    function one(at, body) {
+      const a = at.match(/\bstart\s*=\s*"([^"]*)"/), z = at.match(/\bstop\s*=\s*"([^"]*)"/), ch = at.match(/\bchannel\s*=\s*"([^"]*)"/);
+      if (!a || !z || !ch) return;
+      const start = xmltvTime(a[1]), end = xmltvTime(z[1]);
+      if (!start || !end || end <= from || start >= to) return;
+      const t = body.match(/<title\b[^>]*>([\s\S]*?)<\/title>/);
+      const d = body.match(/<desc\b[^>]*>([\s\S]*?)<\/desc>/);
+      const title = t ? xmlText(t[1]) : '';
+      if (!title) return;
+      const key = own(xmlText(ch[1]).toLowerCase());
+      // no startStr: replay links need the provider's own clock text, which an XMLTV file (any time zone) cannot give
+      (idx[key] || (idx[key] = [])).push({ title: own(title), desc: d ? own(xmlText(d[1])) : '', start, end, startStr: '' });
+      n++;
+    }
+    return {
+      push(chunk) {
+        buf += chunk;
+        let pos = 0;
+        for (;;) {
+          let s = buf.indexOf('<programme', pos);
+          if (s < 0) { pos = Math.max(pos, buf.length - 10); break; } // keep a tail: the tag may be cut in two
+          const c = buf.charAt(s + 10);
+          if (c && /\w/.test(c)) { pos = s + 10; continue; } // <programmes is not a programme (same as the old \b)
+          const gt = buf.indexOf('>', s + 10);
+          if (gt < 0) { pos = s; break; }
+          const close = buf.indexOf('</programme>', gt + 1);
+          if (close < 0) { pos = s; break; }
+          one(buf.substring(s + 10, gt), buf.substring(gt + 1, close));
+          pos = close + 12;
+        }
+        buf = buf.slice(pos);
+      },
+      end() {
+        buf = '';
+        Object.keys(idx).forEach(k => { idx[k].sort((x, y) => x.start - y.start); });
+        return n ? idx : null;
+      }
+    };
+  }
+  function parseXmltv(text) {
+    const r = xmltvReader();
+    r.push(String(text || ''));
+    return r.end();
+  }
+  function readGuide(url) {
+    return withTimeout(fetch(url), 60000).then(res => {
+      if (!res.ok) throw new Error(tr('Server error {code}', { code: res.status }));
+      if (!res.body || !res.body.getReader || typeof TextDecoder === 'undefined') return res.text().then(parseXmltv);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder('utf-8');
+      const xr = xmltvReader();
+      let since = Date.now();
+      // a fast network hands over pieces back to back: let keys and painting run between them
+      const breathe = () => {
+        if (Date.now() - since < 40) return Promise.resolve();
+        return new Promise(resolve => setTimeout(resolve, 0)).then(() => { since = Date.now(); });
+      };
+      const PIECE = 131072; // a big piece is read in parts of this many characters
+      const feed = (s, i) => {
+        if (i >= s.length) return Promise.resolve();
+        xr.push(s.substring(i, i + PIECE));
+        return breathe().then(() => feed(s, i + PIECE));
+      };
+      const step = () => reader.read().then(r => {
+        if (r.done) { xr.push(dec.decode()); return xr.end(); }
+        return feed(dec.decode(r.value, { stream: true }), 0).then(step);
+      });
+      return step().catch(e => { try { reader.cancel(); } catch (x) {} throw e; });
+    });
+  }
+  function getGuide(url) {
+    if (guide && guide.url === url && Date.now() - guide.t < (guide.ok === false ? GUIDE_FAIL_TTL : GUIDE_TTL)) return guide.p;
+    const g = { url, t: Date.now(), ok: null, p: null };
+    g.p = readGuide(url).then(idx => {
+      g.ok = !!idx;
+      return idx;
+    }).catch(() => { g.ok = false; return null; });
+    guide = g;
+    return g.p;
+  }
+  // the XMLTV channel id of a channel: the provider's epg_channel_id, or the playlist's tvg-id
+  function epgChannelId(streamId, item) {
+    if (item) { const id = item.epg_channel_id || item.tvg || ''; if (id || item.url || !streamId) return Promise.resolve(String(id)); }
+    return getAll('live').then(list => {
+      for (let i = 0; i < list.length; i++) if (String(list[i].stream_id) === String(streamId)) return String(list[i].epg_channel_id || '');
+      return '';
+    }).catch(() => '');
+  }
+  function xmltvNowNext(url, streamId, item) {
+    return Promise.all([epgChannelId(streamId, item), getGuide(url)]).then(r => {
+      const id = r[0].toLowerCase(), idx = r[1];
+      if (!id || !idx || !idx[id]) return [];
+      const now = Date.now();
+      return idx[id].filter(e => e.end > now).slice(0, 2);
+    });
+  }
+  function providerEpg(streamId) {
+    return xtreamGet('get_short_epg', `&stream_id=${encodeURIComponent(streamId)}&limit=2`).then(r => {
       const list = (r && r.epg_listings) || [];
       return list.map(e => withEpgOffset({
         title: b64(e.title), desc: b64(e.description),
         start: Number(e.start_timestamp) * 1000, end: Number(e.stop_timestamp || e.end_timestamp) * 1000,
         startStr: String(e.start || '')
       })).filter(e => e.title && e.start && e.end);
-    }).catch(() => []);
+    });
+  }
+  // now and next for one channel. item = the channel row (needed for M3U channels, which have no stream_id).
+  function getShortEpg(streamId, item) {
+    const c = getConfig();
+    const src = epgSource();
+    const id = streamId || (item && item.url) || '';
+    if (!c || !id || (c.type !== 'xtream' && !src)) return Promise.resolve([]);
+    const key = src + '|' + id + '|' + epgOffsetMs();
+    const hit = epgCache[key];
+    if (hit && Date.now() - hit.t < 120000) return hit.p;
+    const provider = () => (c.type === 'xtream' && streamId ? providerEpg(streamId) : Promise.resolve([]));
+    const p = (src ? xmltvNowNext(src, streamId, item).then(l => (l.length ? l.map(withEpgOffset) : provider())) : provider()).catch(() => []);
     epgCache[key] = { t: Date.now(), p };
     return p;
   }
@@ -360,7 +671,11 @@ const API = (() => {
   // movie details (plot, genre, rating...), cached per title
   const vodInfoCache = {};
   function getVodInfoCached(id) {
-    if (!vodInfoCache[id]) vodInfoCache[id] = getVodInfo(id).catch(() => null);
+    if (!vodInfoCache[id]) {
+      // a failed lookup is not kept: the next visit asks again
+      const p = getVodInfo(id).catch(() => null).then(v => { if (!v && vodInfoCache[id] === p) delete vodInfoCache[id]; return v; });
+      vodInfoCache[id] = p;
+    }
     return vodInfoCache[id];
   }
 
@@ -481,6 +796,30 @@ const API = (() => {
     return out;
   }
 
+  // ---------- removing one history entry ----------
+  // Continue Watching: every saved episode of that series (or that one film) goes
+  function removeProgressGroup(e) {
+    if (!e) return;
+    const k = progressGroupKey(e);
+    const m = progressMap();
+    let changed = false;
+    Object.keys(m).forEach(u => { if (progressGroupKey(m[u]) === k) { delete m[u]; changed = true; } });
+    if (changed) store('prog', m);
+  }
+  // Recently Watched: the entry with that key, series id or address
+  function removeWatched(kind, e) {
+    if (!e) return;
+    const sid = e.series_id != null && e.series_id !== '' ? String(e.series_id) : (e.sid != null && e.sid !== '' ? String(e.sid) : null);
+    const url = e.url || null;
+    const list = getWatched(kind).filter(w => !(
+      (e.key != null && w.key === e.key) ||
+      (sid != null && w.series_id != null && String(w.series_id) === sid) ||
+      (url && (w.url === url || streamUrl(w, 'movies') === url))));
+    store('watched_' + kind, list);
+  }
+  // live Recently watched
+  function removeRecent(key) { store('recent', getRecent().filter(r => r.key !== key)); }
+
   function getFavs() { return load('favs') || []; }
   function toggleFav(item) {
     const favs = getFavs();
@@ -496,7 +835,6 @@ const API = (() => {
   let proxyPort = 0;
   let proxyToken = '';
   let proxyHost = '';
-  let hostKnown = false;
   let proxyError = '';
   let proxyBridge = null;
   let proxyWait = null;
@@ -530,6 +868,8 @@ const API = (() => {
       };
       const askBus = () => {
         if (!window.PalmServiceBridge) { probeProxy(18491).then(finish); return; }
+        // a retry after a failure must not leave the old subscription open
+        try { if (proxyBridge && proxyBridge.cancel) proxyBridge.cancel(); } catch (e) {}
         proxyBridge = new PalmServiceBridge();
         const timer = setTimeout(() => { probeProxy(18491).then(finish); }, 4000);
         proxyBridge.onservicecallback = (raw) => {
@@ -563,16 +903,23 @@ const API = (() => {
     return proxyWait;
   }
   // The media pipeline plays from the TV's LAN address. 127.0.0.1 often never starts.
+  // Only a lookup that found an address is kept, and only for a minute: the TV can change its address
+  // (Wi-Fi roaming, a new DHCP lease), and a lookup that timed out must not pin loopback for the whole session.
+  const HOST_TTL = 60000, HOST_FAIL_TTL = 15000;
+  let hostAt = 0, hostFailAt = 0;
   function ensureHost() {
-    if (hostKnown) return Promise.resolve(proxyHost);
+    if (!window.PalmServiceBridge) return Promise.resolve('');
+    const now = Date.now();
+    if (proxyHost && now - hostAt < HOST_TTL) return Promise.resolve(proxyHost);
     if (hostWait) return hostWait;
+    if (hostFailAt && now - hostFailAt < HOST_FAIL_TTL) return Promise.resolve(proxyHost);
     hostWait = new Promise(resolve => {
       const finish = (ip) => {
-        hostKnown = true;
-        proxyHost = ip || '';
+        hostWait = null;
+        if (ip) { proxyHost = ip; hostAt = Date.now(); hostFailAt = 0; }
+        else hostFailAt = Date.now();
         resolve(proxyHost);
       };
-      if (!window.PalmServiceBridge) { finish(''); return; }
       const ask = (uri, next) => {
         let settled = false;
         const bridge = new PalmServiceBridge();
@@ -580,6 +927,7 @@ const API = (() => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
+          try { if (bridge.cancel) bridge.cancel(); } catch (e) {}
           if (ip) finish(ip);
           else if (next) next();
           else finish('');
@@ -605,18 +953,44 @@ const API = (() => {
   }
   // A proxy bound to loopback only refuses the LAN address, and the TV player
   // then stays black with no error. Use the LAN address only after it answers.
-  // Only success is cached, so a proxy that starts later is found on the next play.
-  let lanOkKey = '';
+  // Only success is cached (for a minute); an address that stops answering is forgotten, so the next play looks it up again.
+  let lanOkKey = '', lanOkAt = 0;
   function lanHost(ip, port) {
     if (!ip || !port) return Promise.resolve('127.0.0.1');
     const key = ip + ':' + port;
-    if (lanOkKey === key) return Promise.resolve(ip);
+    if (lanOkKey === key && Date.now() - lanOkAt < HOST_TTL) return Promise.resolve(ip);
     return probeProxy(port, ip).then(ok => {
-      if (ok) { lanOkKey = key; return ip; }
+      if (ok) { lanOkKey = key; lanOkAt = Date.now(); return ip; }
+      lanOkKey = ''; proxyHost = ''; hostAt = 0; hostFailAt = 0;
       return '127.0.0.1';
     });
   }
+  // The address and the LAN probe are refreshed in the background before they expire, so a channel opened after a pause
+  // does not wait for a bus lookup (up to 2 s) and a probe (up to 1.2 s) first. Also when the app comes back to the front.
+  const HOST_REFRESH = 20000;
+  let refreshTimer = null;
+  function refreshHost(force) {
+    if (!window.PalmServiceBridge || !proxyPort || hostWait) return;
+    const now = Date.now();
+    if (!force && proxyHost && now - hostAt < HOST_TTL - 25000) return; // still fresh for a while
+    if (proxyHost) hostAt = 0; // look again; a play meanwhile shares this lookup, and a failed lookup keeps the old address
+    ensureHost().then(ip => {
+      if (ip && lanOkKey === ip + ':' + proxyPort) lanOkAt = 0; // probe again too
+      return lanHost(ip, proxyPort);
+    }).catch(() => {});
+  }
+  function armHostRefresh() {
+    if (refreshTimer || !window.PalmServiceBridge) return;
+    const tick = () => { refreshTimer = setTimeout(tick, HOST_REFRESH); refreshHost(false); };
+    refreshTimer = setTimeout(tick, HOST_REFRESH);
+    try {
+      if (typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshHost(true); });
+      }
+    } catch (e) {}
+  }
   function proxyUrl(url, lan) {
+    armHostRefresh();
     const retarget = (proxied) => {
       if (!lan || !proxied) return Promise.resolve(proxied);
       const m = proxied.match(/^http:\/\/[^/:]+:(\d+)\//);
@@ -652,8 +1026,17 @@ const API = (() => {
     if (/^http:\/\/(127\.0\.0\.1|localhost)[:\/]/i.test(src)) return src;
     return 'http://127.0.0.1:' + proxyPort + '/img?w=' + (w || 342) + '&k=' + encodeURIComponent(proxyToken) + '&u=' + encodeURIComponent(src);
   }
+  // Card pictures wait for the helper a moment at startup (at most ms): before it answers, a picture loads from its
+  // own address, and once it answers the same picture was asked for again through the helper (two downloads).
+  function imgReady(ms) {
+    if (!window.PalmServiceBridge || (proxyPort && proxyToken)) return Promise.resolve();
+    return new Promise(resolve => {
+      const t = setTimeout(resolve, ms);
+      ensureProxy().then(() => { clearTimeout(t); resolve(); }, () => { clearTimeout(t); resolve(); });
+    });
+  }
   ensureProxy();
 
-  return { getWatched, addWatched, imgUrl, clearLists, norm, getAll, search, getShortEpg, getArchiveGuide, catchupUrls, hasArchive, pref, getIntro, setIntro, getVodInfoCached, getRecent, addRecent, progressMap, getProgress, saveProgress, removeProgress, listProgress, listProgressCollapsed, parseServer, getLast, liveAltUrl, xtreamLogin, m3uLogin, ensureLoaded, getConfig, clearConfig, getCategories, getStreams, streamUrl, getSeriesInfo, getVodInfo, getFavs, toggleFav, isFav, proxyUrl, get proxyPort() { return proxyPort; }, get proxyToken() { return proxyToken; }, get proxyError() { return proxyError; } };
+  return { warmSearch, imgReady, forgetLogin, categoryName, removeProgressGroup, removeWatched, removeRecent, getWatched, addWatched, imgUrl, clearLists, norm, getAll, search, searchKind, getShortEpg, getArchiveGuide, catchupUrls, hasArchive, pref, getIntro, setIntro, getVodInfoCached, getRecent, addRecent, progressMap, getProgress, saveProgress, removeProgress, listProgress, listProgressCollapsed, parseServer, getLast, liveAltUrl, xtreamLogin, m3uLogin, ensureLoaded, getConfig, clearConfig, getCategories, getStreams, streamUrl, getSeriesInfo, getVodInfo, getFavs, toggleFav, isFav, proxyUrl, get proxyPort() { return proxyPort; }, get proxyToken() { return proxyToken; }, get proxyError() { return proxyError; } };
 })();
 window.API = API;

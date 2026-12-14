@@ -11,7 +11,60 @@
 // }
 const Player = (() => {
   const $ = (id) => document.getElementById(id);
-  const video = $('video');
+  const vEl = $('video');
+  // ---------- Android: the native picture lives UNDER the see-through page ----------
+  // In the Android app ExoPlayer draws the video behind the WebView, and this page keeps every control
+  // (episodes, next/previous, download, tracks, seek bar...). `video` is a stand-in for the <video> tag:
+  // while the native player is on (NV.on) it reads the native state and sends commands to it; the
+  // native player's news arrives as ordinary media events fired on the real tag, so every listener works.
+  const NV = { on: false, t: 0, d: NaN, buf: 0, paused: true, ended: false, rate: 1, w: 0, h: 0, ready: false, audio: [], text: [], started: false };
+  function nvPlugin() {
+    try {
+      const C = window.Capacitor;
+      if (!C || !C.isNativePlatform || !C.isNativePlatform() || !C.getPlatform || C.getPlatform() !== 'android') return null;
+      const P = C.Plugins && C.Plugins.NativePlayer;
+      return P && P.open && P.control ? P : null;
+    } catch (e) { return null; }
+  }
+  function nvCall(op, value) {
+    const P = nvPlugin();
+    if (!P) return Promise.resolve();
+    return P.control({ op: op, value: value === undefined ? 0 : +value || 0 }).catch(() => {});
+  }
+  function nvFire(name) { try { vEl.dispatchEvent(new Event(name)); } catch (e) { const ev = document.createEvent('Event'); ev.initEvent(name, false, false); vEl.dispatchEvent(ev); } }
+  const video = (function () {
+    const o = {};
+    ['addEventListener', 'removeEventListener', 'dispatchEvent', 'appendChild', 'removeChild', 'querySelector', 'getAttribute', 'setAttribute', 'removeAttribute', 'getBoundingClientRect', 'canPlayType'].forEach(n => {
+      o[n] = function () { return vEl[n].apply(vEl, arguments); };
+    });
+    o.play = function () {
+      if (NV.on) { NV.paused = false; nvFire('play'); nvCall('play'); return Promise.resolve(); }
+      return vEl.play();
+    };
+    o.pause = function () {
+      if (NV.on) { if (!NV.paused) { NV.paused = true; nvFire('pause'); } nvCall('pause'); return; }
+      vEl.pause();
+    };
+    o.load = function () { if (!NV.on) vEl.load(); };
+    const def = (name, get, set) => Object.defineProperty(o, name, { get: get, set: set || function (v) { vEl[name] = v; }, enumerable: true });
+    const pass = (name) => def(name, () => vEl[name]);
+    ['autoplay', 'src', 'firstChild', 'style', 'muted', 'volume', 'error', 'classList', 'id', 'parentNode', 'offsetParent', 'networkState', 'preload', 'poster'].forEach(pass);
+    def('currentTime', () => (NV.on ? NV.t : vEl.currentTime), v => {
+      if (NV.on) { NV.t = +v || 0; NV.ended = false; nvCall('seek', NV.t); nvFire('seeking'); return; }
+      vEl.currentTime = v;
+    });
+    def('duration', () => (NV.on ? NV.d : vEl.duration), () => {});
+    def('paused', () => (NV.on ? NV.paused : vEl.paused), () => {});
+    def('ended', () => (NV.on ? NV.ended : vEl.ended), () => {});
+    def('readyState', () => (NV.on ? (NV.ready ? 4 : NV.started ? 2 : 0) : vEl.readyState), () => {});
+    def('videoWidth', () => (NV.on ? NV.w : vEl.videoWidth), () => {});
+    def('videoHeight', () => (NV.on ? NV.h : vEl.videoHeight), () => {});
+    def('playbackRate', () => (NV.on ? NV.rate : vEl.playbackRate), v => { if (NV.on) { NV.rate = +v || 1; nvCall('rate', NV.rate); return; } vEl.playbackRate = v; });
+    def('buffered', () => (NV.on ? { length: NV.buf > 0 ? 1 : 0, start: () => 0, end: () => NV.buf } : vEl.buffered), () => {});
+    def('audioTracks', () => (NV.on ? NV.audio : vEl.audioTracks), () => {});
+    def('textTracks', () => (NV.on ? NV.text : vEl.textTracks), () => {});
+    return o;
+  })();
   const playerEl = $('player');
   const overlayEl = $('overlay');
   const miniEl = $('mini');
@@ -57,12 +110,12 @@ const Player = (() => {
   const PATH_PLAY = 'M8 5v14l11-7z';
   const PATH_PAUSE = 'M6 5h4v14H6zm8 0h4v14h-4z';
   const SCRUB_STEPS = [10, 10, 10, 20, 30, 60, 60, 120, 180, 300]; // grows while a key is held
-  const HIDE_AFTER = 8000;
+  const HIDE_AFTER = 5000;         // the controls hide this long after the last key while playing
   const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
   const BUSY_RETRY_MS = 8000, BUSY_RETRY_MAX = 3, NOT_READY_MAX = 5;
   const STALL_MS = 15000;          // a started stream that does not move this long is reopened
   const RECONNECT_MAX = 3;
-  const ZAP_DELAY = 450;           // channel keys wait this long before opening the stream
+  const ZAP_DELAY = 250;           // channel keys wait this long before opening the stream (was 450; fast presses still open only the last channel)
   const NUMBER_DELAY = 1500;
   const UP_COUNT_MS = 10000;       // Up Next countdown
   const STILL_AFTER = 3;           // episodes that start by themselves before "Are you still watching?"
@@ -101,6 +154,7 @@ const Player = (() => {
   let finishedHandled = false, resumedFrom = 0;
 
   let zapIdx = -1, zapTimer = null, prevItem = null;
+  let quickDrawer = false; // the channel list was opened straight from the picture (OK / Left), not from the controls
   let numBuf = '', numTimer = null, bannerTimer = null, bannerKey = '';
   let epg = [], epgLoadedAt = 0;
   let savedLive = null;                            // live channel to return to from a replay
@@ -229,6 +283,7 @@ const Player = (() => {
   function refreshFav() {
     const on = !!(info && info.fav && API.isFav(info.fav.key));
     B.fav.classList.toggle('on', on);
+    B.fav.setAttribute('aria-pressed', on ? 'true' : 'false');
     B.fav.querySelector('.plabel').textContent = on ? tr('Favorited') : tr('Favorite');
     B.fav.classList.toggle('hidden', !(info && info.fav));
     if (B.dl) {
@@ -279,6 +334,7 @@ const Player = (() => {
   // ---------- picture size ----------
   // Only the video box changes. A transform over the picture would drop the TV's video plane.
   function applyPicture() {
+    if (NV.on) nvCall('fit', NV_FIT[pictureId] || 0);
     const s = video.style;
     s.top = '0'; s.left = '0'; s.width = '100%'; s.height = '100%'; s.objectFit = 'contain';
     if (pictureId === 'fill') s.objectFit = 'cover';
@@ -405,7 +461,9 @@ const Player = (() => {
 
   // ---------- continue watching ----------
   function seriesMeta(i) {
-    return i && i.series ? { sid: i.series.sid, sname: i.series.name, sn: i.series.season, epn: i.series.ep, scover: i.series.cover || '' } : {};
+    const m = i && i.series ? { sid: i.series.sid, sname: i.series.name, sn: i.series.season, epn: i.series.ep, scover: i.series.cover || '' } : {};
+    if (i && i.adult) m.adult = true; // Continue Watching keeps the adult mark, so the lock still covers it
+    return m;
   }
 
   // an episode is done: it leaves Continue Watching and the next episode takes its place
@@ -635,6 +693,7 @@ const Player = (() => {
   }
 
   function releaseVideo() {
+    if (NV.on) nvStop(); // the native picture under the page too
     if (!video.paused) ignorePauseUntil = Date.now() + 250; // the pause below is not the viewer's
     video.pause();
     video.autoplay = false;
@@ -654,6 +713,14 @@ const Player = (() => {
     const source = document.createElement('source');
     source.src = url;
     if (mime) source.type = mime;
+    // A <source> that cannot be opened (404, refused, a type the TV does not take) fires 'error' on the <source>
+    // only; the <video> itself gets no error event. Without this the viewer waits for the start timer
+    // (8 s live, 50 s movies) before the next engine or the message.
+    const tk = playToken;
+    source.addEventListener('error', () => {
+      if (tk !== playToken || started || failed || hidden() || !ctx) return;
+      fail();
+    });
     video.autoplay = true;
     video.appendChild(source);
     video.load();
@@ -728,7 +795,7 @@ const Player = (() => {
   function fail() {
     const original = curSource || (info && info.url) || startUrl;
     if (engine === 'js' && !triedNative) { start(original, 'native'); return; }
-    if (engine === 'native' && !triedJs && window.Hls && window.MediaSource) { start(original, 'js'); return; }
+    if (engine === 'native' && !triedJs && hlsUsable()) { start(original, 'js'); return; }
     if (alts.length) { // try the next format or link once
       const a = alts.shift();
       triedJs = false; triedNative = false; engine = '';
@@ -793,6 +860,96 @@ const Player = (() => {
   }
   function useExo() { return !exoOff && !!exoPlugin(); }
 
+  // ---------- native picture under the page (Android app) ----------
+  let nvBound = false, nvMeta = false, nvWasPlaying = false, nvWasBuf = false;
+  function nvBind(P) {
+    if (nvBound || !P.addListener) return;
+    nvBound = true;
+    P.addListener('nvstate', nvState);
+    P.addListener('nverror', nvError);
+    P.addListener('nvtracks', nvTracks);
+  }
+  function nvReset() {
+    NV.t = 0; NV.d = NaN; NV.buf = 0; NV.paused = false; NV.ended = false; NV.rate = 1; NV.w = 0; NV.h = 0;
+    NV.ready = false; NV.started = false; NV.audio = []; NV.text = [];
+    nvMeta = false; nvWasPlaying = false; nvWasBuf = false;
+  }
+  function nvStop() {
+    if (!NV.on) return;
+    NV.on = false;
+    document.documentElement.classList.remove('nv-under');
+    nvReset();
+    const P = nvPlugin();
+    if (P) P.control({ op: 'stop', value: 0 }).catch(() => {});
+  }
+  function nvState(st) {
+    if (!NV.on || !st) return;
+    const wasPaused = NV.paused, prevD = NV.d;
+    NV.t = +st.t || 0;
+    NV.d = st.d >= 0 ? +st.d : (isLive() ? Infinity : NaN);
+    NV.buf = +st.buf || 0;
+    NV.rate = +st.rate || 1;
+    NV.w = st.w | 0; NV.h = st.h | 0;
+    NV.paused = !!st.paused;
+    NV.ready = !!st.ready;
+    NV.started = !!st.started;
+    if (NV.ready && !nvMeta) { nvMeta = true; nvFire('loadedmetadata'); nvFire('durationchange'); nvFire('canplay'); }
+    else if (NV.d !== prevD && !(isNaN(NV.d) && isNaN(prevD))) nvFire('durationchange');
+    if (wasPaused !== NV.paused) nvFire(NV.paused ? 'pause' : 'play');
+    if (st.playing && !nvWasPlaying) nvFire('playing');
+    nvWasPlaying = !!st.playing;
+    if (st.buffering && !nvWasBuf) nvFire('waiting');
+    nvWasBuf = !!st.buffering;
+    nvFire('timeupdate');
+    if (st.ended && !NV.ended) {
+      NV.ended = true;
+      if (isLive()) restart(0); // a live channel that "ended" is reopened at the live point
+      else nvFire('ended');
+    }
+  }
+  function nvTracks(t) {
+    if (!NV.on || !t) return;
+    NV.audio = (t.audio || []).map(a => {
+      const o = { label: a.label || '', language: a.lang || '' };
+      let on = !!a.on;
+      Object.defineProperty(o, 'enabled', { get: () => on, set: v => { on = !!v; if (v) nvCall('audio', a.i); }, enumerable: true });
+      return o;
+    });
+    let textCheck = null;
+    NV.text = (t.text || []).map(x => {
+      const o = { kind: 'subtitles', label: x.label || '', language: x.lang || '' };
+      let mode = x.on ? 'showing' : 'disabled';
+      Object.defineProperty(o, 'mode', {
+        get: () => mode,
+        set: v => {
+          mode = v;
+          if (v === 'showing') { nvCall('text', x.i); return; }
+          clearTimeout(textCheck); // "Off" disables every track: switch the native subtitles off once
+          textCheck = setTimeout(() => { if (NV.text.every(k => k.mode !== 'showing')) nvCall('text', -1); }, 0);
+        },
+        enumerable: true
+      });
+      return o;
+    });
+    applyLangPrefs();
+  }
+  function nvError(e) {
+    if (!NV.on || !ctx || !e) return;
+    httpStatus = e.httpStatus | 0;
+    if (!e.started && !httpStatus && !alts.length && !e.network) {
+      // a format this box's decoder refused: try the page player once
+      nvStop();
+      exoOff = true;
+      triedJs = false; triedNative = false; engine = '';
+      alts = altsOf(info);
+      start(info.url);
+      return;
+    }
+    if ((e.started || isLive()) && (e.network || httpStatus >= 500)) { reconnect(); return; }
+    fail();
+  }
+  const NV_FIT = { fill: 1, zoom: 1, stretch: 2 };
+
   function startExo(url) {
     const P = exoPlugin();
     const token = playToken;
@@ -804,17 +961,46 @@ const Player = (() => {
     httpNote = '';
     clearTimeout(busyTimer);
     teardown();
+    const keep = NV.on;
+    NV.on = false;        // let go of the page tag only; the native player is reopened below
     releaseVideo();
-    spinner.classList.add('hidden');
+    NV.on = keep;
     setMsg('');
     let pos = 0;
     if (seekOnLoad > 0) pos = seekOnLoad;
     else if (!isLive() && !isCatchup() && !resumeDone && !(window.Settings && Settings.get('resume') === false)) {
       const pr = API.getProgress(info.url);
-      if (pr && pr.t > 20 && (!pr.d || pr.t < pr.d - 30)) pos = pr.t;
+      if (pr && pr.t > 20 && (!pr.d || pr.t < pr.d - 30)) { pos = pr.t; resumedFrom = pr.t; }
     }
     resumeDone = true;
     seekOnLoad = 0;
+    if (P.open && P.control) {
+      // the picture goes under the page; every control of this player stays on screen and works
+      nvBind(P);
+      nvReset();
+      NV.on = true;
+      document.documentElement.classList.add('nv-under');
+      updatePlayIcon();
+      spinner.classList.remove('hidden');
+      wantPlay = true;
+      lastTime = -1;
+      lastMoveTs = Date.now();
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => { if (!started && token === playToken && NV.on) fail(); }, isCatchup() ? 20000 : isLive() ? 20000 : 60000);
+      P.open({ url, live: isLive(), position: pos }).then(() => {
+        if (token !== playToken) return;
+        if (NV_FIT[pictureId]) nvCall('fit', NV_FIT[pictureId]);
+        if (pos > 0) toast(tr('Resumed at {time}', { time: fmt(pos) }), 2200);
+      }, () => {
+        if (token !== playToken || !ctx) return;
+        nvStop();
+        exoOff = true;
+        start(url);
+      });
+      return;
+    }
+    // older app shell: the full-screen native player screen
+    spinner.classList.add('hidden');
     P.play({
       url,
       title: (info && info.title) || '',
@@ -879,6 +1065,23 @@ const Player = (() => {
     back();
   }
 
+  // hls.js is only the fallback player (the TV's own player goes first), so it is not in index.html:
+  // parsing it there held the first paint back by ~285 ms on the TV. It is loaded the first time it is needed.
+  let hlsLoad = null, hlsFailed = false;
+  function loadHls() {
+    if (window.Hls) return Promise.resolve(true);
+    if (hlsLoad) return hlsLoad;
+    hlsLoad = new Promise(resolve => {
+      const s = document.createElement('script');
+      s.src = 'lib/hls.min.js';
+      s.onload = () => { hlsLoad = null; resolve(!!window.Hls); };
+      s.onerror = () => { hlsLoad = null; hlsFailed = true; resolve(false); };
+      (document.head || document.documentElement).appendChild(s);
+    });
+    return hlsLoad;
+  }
+  function hlsUsable() { return !!window.MediaSource && (!!window.Hls || !hlsFailed); }
+
   function start(url, mode) {
     const token = ++playToken;
     curSource = url;
@@ -894,7 +1097,14 @@ const Player = (() => {
     if (!mode) mode = 'native';
     const lan = mode !== 'js';
     if (useExo()) { startExo(url); return; } // Android app: native player, provider address as is
-    const run = (playUrl) => { if (token === playToken) startNow(playUrl, mode); };
+    const run = (playUrl) => {
+      if (token !== playToken) return;
+      if (mode === 'js' && !window.Hls && window.MediaSource && /\.m3u8(\?|$)/i.test(playUrl || '')) {
+        loadHls().then(() => { if (token === playToken) startNow(playUrl, mode); }); // no hls.js: startNow uses the TV player
+        return;
+      }
+      startNow(playUrl, mode);
+    };
     if (window.API && API.proxyUrl) API.proxyUrl(url, lan).then(run, () => run(url));
     else run(url);
   }
@@ -915,7 +1125,12 @@ const Player = (() => {
       manifestLoadingTimeOut: 20000,
       fragLoadingTimeOut: 20000,
       xhrSetup: (xhr) => {
+        const tk = playToken;
         xhr.addEventListener('loadend', () => {
+          if (tk !== playToken) return; // a reply that arrives after the channel changed
+          // Once the picture is moving, ordinary 200 replies say nothing about a later failure: remembering one
+          // turned a dropped connection into "the TV cannot decode this stream format".
+          if (started && xhr.status < 400) return;
           let body = '';
           try { if (xhr.status >= 400) body = xhr.responseText || ''; } catch (e) {}
           noteResponse(xhr.status, body);
@@ -942,7 +1157,7 @@ const Player = (() => {
     });
     video.autoplay = true;
     hls.loadSource(url);
-    hls.attachMedia(video);
+    hls.attachMedia(vEl);
   }
 
   function startNow(url, mode) {
@@ -1003,7 +1218,7 @@ const Player = (() => {
     applyPicture();
     loadIntro();
     if (ctx.onPlay) { try { ctx.onPlay(item); } catch (e) {} }
-    if (isLive()) loadEpg();
+    if (isLive()) { saveLastLive(item); loadEpg(); }
     start(info.url);
   }
 
@@ -1012,6 +1227,10 @@ const Player = (() => {
     saveProgress();
     ctx = newCtx;
     savedLive = null; prevItem = null; zapIdx = -1; autoChain = 0; lastAdvance = 0;
+    if (isLive()) { // Green (last channel) also works right after a launch: the channel watched last time
+      const last = loadLastLive();
+      if (last && !sameChannel(last, ctx.items[ctx.index])) prevItem = last;
+    }
     hideStill();
     UI.showScreen('player');
     startCurrent();
@@ -1050,6 +1269,7 @@ const Player = (() => {
     clearTimeout(bannerTimer);
     clearTimeout(pauseCardTimer);
     playToken++; // a start() whose proxy lookup is still in flight must not open after Back
+    nvStop();
     wantPlay = false;
     if (!video.paused) ignorePauseUntil = Date.now() + 250;
     video.pause();
@@ -1101,11 +1321,11 @@ const Player = (() => {
     bannerEl.classList.remove('hidden');
     clearTimeout(bannerTimer);
     bannerTimer = setTimeout(hideBanner, 4000);
-    const sid = r.live && r.live.streamId;
+    const sid = r.live && (r.live.streamId || (r.live.item && r.live.item.url));
     bannerKey = String(sid || '');
     if (!sid) return;
     const key = bannerKey;
-    API.getShortEpg(sid).then(list => {
+    API.getShortEpg(r.live.streamId, r.live.item).then(list => {
       if (key !== bannerKey || bannerEl.classList.contains('hidden')) return;
       const now = list[0], next = list[1];
       if (now) bnNow.textContent = tr('Now') + '  ' + now.title + '  (' + hhmm(now.start) + '–' + hhmm(now.end) + ')';
@@ -1146,13 +1366,41 @@ const Player = (() => {
     }
   }
 
+  // The last live channel is kept per account (never the password), so Green finds it after a restart.
+  function lastLiveAccount() {
+    const c = window.API && API.getConfig ? API.getConfig() : null;
+    return c ? String(c.type === 'm3u' ? (c.url || '') : (c.server || '') + '|' + (c.user || '')) : '';
+  }
+  function saveLastLive(it) {
+    if (!it) return;
+    try { API.pref('lastLive', { acct: lastLiveAccount(), item: { stream_id: it.stream_id, url: it.url, name: it.name, num: it.num } }); } catch (e) {}
+  }
+  function loadLastLive() {
+    try {
+      const v = API.pref('lastLive');
+      return v && v.item && v.acct === lastLiveAccount() ? v.item : null;
+    } catch (e) { return null; }
+  }
+
   function lastChannel() {
     if (!isLive() || !prevItem) { toast(tr('No previous channel')); return; }
     cancelNumber();
     let i = -1;
     ctx.items.forEach((it, k) => { if (sameChannel(it, prevItem)) i = k; });
-    if (i < 0) { toast(tr('No previous channel')); return; }
-    playIndex(i);
+    if (i >= 0) { playIndex(i); return; }
+    // not in this list (another category, or last session's channel): look in all channels
+    const want = prevItem;
+    API.getAll('live').then(all => {
+      if (!isLive() || prevItem !== want) return;
+      let j = -1;
+      all.forEach((it, k) => { if (sameChannel(it, want)) j = k; });
+      if (j < 0) { toast(tr('No previous channel')); return; }
+      const cur = ctx.items[ctx.index];
+      ctx.items = all;
+      ctx.index = Math.max(0, all.findIndex(it => sameChannel(it, cur)));
+      applyMode();
+      playIndex(j);
+    }).catch(() => toast(tr('No previous channel')));
   }
 
   function typeDigit(d) {
@@ -1203,10 +1451,11 @@ const Player = (() => {
   }
 
   function loadEpg() {
-    if (!isLive() || !info || !info.live || !info.live.streamId) { epg = []; renderProgramme(); return Promise.resolve([]); }
+    // a playlist channel has no stream id: its row (tvg-id) finds the guide in the XMLTV source
+    if (!isLive() || !info || !info.live || !(info.live.streamId || (info.live.item && info.live.item.url))) { epg = []; renderProgramme(); return Promise.resolve([]); }
     const mine = info;
     epgLoadedAt = Date.now();
-    return API.getShortEpg(info.live.streamId).then(list => {
+    return API.getShortEpg(info.live.streamId, info.live.item).then(list => {
       if (info !== mine) return list;
       epg = list.filter(e => e.end > Date.now());
       refreshSub();
@@ -1445,6 +1694,7 @@ const Player = (() => {
   function dItem(o) {
     const b = document.createElement('button');
     b.className = 'd-item' + (o.now ? ' now' : '');
+    if (o.now) b.setAttribute('aria-current', 'true');
     if (o.thumb !== undefined) {
       const t = document.createElement('div');
       t.className = 'd-thumb';
@@ -1503,11 +1753,14 @@ const Player = (() => {
   const pctFor = (url) => { const p = API.getProgress(url); return p && p.d ? p.t / p.d : 0; };
 
   function openDrawer(builder, opener) {
+    quickDrawer = false;
     drawerOpener = opener;
     clearTimeout(hideTimer);
     hidePauseCard();
     drawerBody.innerHTML = '';
     const focusEl = builder();
+    const dt = drawerBody.querySelector('.d-title'); // the panel is named by its heading (Channels, Episodes, …)
+    drawerEl.setAttribute('aria-label', dt ? dt.textContent : '');
     drawerEl.classList.remove('hide');
     if (focusEl) focusEl.focus();
   }
@@ -1515,7 +1768,23 @@ const Player = (() => {
   function closeDrawer(silent) {
     if (!drawerOpen()) return;
     drawerEl.classList.add('hide');
+    const quick = quickDrawer;
+    quickDrawer = false;
+    if (quick) { // opened from the picture: Back goes back to the clean picture, not to the controls
+      const a = document.activeElement;
+      if (a && drawerEl.contains(a)) a.blur();
+      return;
+    }
     if (!silent) showOverlay(drawerOpener && drawerOpener.offsetParent !== null ? drawerOpener : B.play);
+  }
+
+  // OK or Left on a live picture with the controls hidden: the channel list, in one press
+  function openQuickChannels() {
+    if (!isLive() || !ctx || ctx.items.length < 2) return false;
+    hideBanner();
+    openDrawer(buildChannels, B.chans);
+    quickDrawer = true;
+    return true;
   }
 
   function buildEpisodes() {
@@ -1766,6 +2035,7 @@ const Player = (() => {
     const a = document.activeElement;
     if (a === upNextBtn || a === upCreditsBtn || a === skipBtn) { a.click(); return; }
     if (!overlayVisible()) {
+      if (openQuickChannels()) return; // live: OK opens the channel list, like a TV box
       showOverlay(B.play); // first OK opens the controls; it does not pause
       return;
     }
@@ -1811,6 +2081,7 @@ const Player = (() => {
       // the Up Next card has two buttons side by side
       if (upShown && horiz && (a === upNextBtn || a === upCreditsBtn)) { (a === upNextBtn ? upCreditsBtn : upNextBtn).focus(); return; }
       if (horiz && !isLive()) { showOverlay(seekbar); scrubStep(sign); return; } // like Netflix: arrows scrub
+      if (dir === 'LEFT' && openQuickChannels()) return; // live: Left opens the channel list
       if (!horiz && isLive() && ctx.items.length > 1) { zap(dir === 'UP' ? 1 : -1); return; } // like a TV box: up / down change channel
       showOverlay(B.play);
       return;
@@ -1995,7 +2266,7 @@ const Player = (() => {
   };
   if (window.PointerEvent) playerEl.addEventListener('pointerdown', wake, true);
   else playerEl.addEventListener('touchstart', wake, { passive: true, capture: true });
-  playerEl.addEventListener('click', (e) => { if (e.target !== video && overlayVisible()) armHide(); }, true);
+  playerEl.addEventListener('click', (e) => { if (e.target !== vEl && overlayVisible()) armHide(); }, true);
   // a finger on the seek bar can drag it
   let drag = false;
   const seekTo = (x) => {
@@ -2018,17 +2289,40 @@ const Player = (() => {
   playerEl.addEventListener('pointerup', endDrag);
   playerEl.addEventListener('pointercancel', () => { drag = false; armHide(); });
 
-  // Magic Remote pointer: moving it wakes the controls
-  let lastMove = 0;
-  playerEl.addEventListener('mousemove', () => {
+  // Magic Remote pointer: moving it wakes the controls. The remote is gyro-driven and sends tiny moves
+  // while it rests in a hand, so only a real move (JITTER_PX from the last accepted point) counts.
+  const JITTER_PX = 8;
+  let lastMove = 0, moveX = -1, moveY = -1;
+  playerEl.addEventListener('mousemove', (e) => {
     const now = Date.now();
     if (now - lastMove < 150) return;
+    if (moveX >= 0 && Math.abs(e.clientX - moveX) < JITTER_PX && Math.abs(e.clientY - moveY) < JITTER_PX) return;
+    moveX = e.clientX; moveY = e.clientY;
     lastMove = now;
     idle();
     if (stillOpen || sleepWarnShown) return;
     if (pauseCardShown) { hidePauseCard(); showOverlay(); return; }
     if (!overlayVisible()) showOverlay(); else armHide();
   });
+
+  // Magic Remote wheel: live changes channel (away from you = channel up), a film or episode skips 10 s.
+  // An open drawer keeps the wheel for scrolling its list. One step per notch, however fast it spins.
+  let wheelAt = 0, wheelSum = 0;
+  playerEl.addEventListener('wheel', (e) => {
+    if (hidden() || !ctx || drawerOpen() || stillOpen || sleepWarnShown) return;
+    e.preventDefault();
+    idle();
+    const now = Date.now();
+    if (now - wheelAt < 250) { wheelSum = 0; return; } // the rest of a fast spin
+    wheelSum += e.deltaY; // small trackpad-like deltas add up to one notch
+    if (Math.abs(wheelSum) < 40) return;
+    const sign = wheelSum < 0 ? 1 : -1;
+    wheelSum = 0;
+    wheelAt = now;
+    if (isLive()) { if (ctx.items.length > 1) zap(sign); return; }
+    if (isCatchup()) return;
+    showOverlay(seekbar); scrubStep(sign); commitScrub();
+  }, { passive: false });
 
   video.addEventListener('play', () => { updatePlayIcon(); armHide(); hidePauseCard(); pausedAt = 0; });
   video.addEventListener('pause', () => {

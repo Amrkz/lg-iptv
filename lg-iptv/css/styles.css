@@ -8,6 +8,17 @@
 @font-face { font-family: "Hanken"; font-weight: 500; font-display: swap; src: url("../assets/fonts/ar-500.woff2") format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF; }
 @font-face { font-family: "Hanken"; font-weight: 700; font-display: swap; src: url("../assets/fonts/ar-700.woff2") format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF; }
 @font-face { font-family: "Hanken"; font-weight: 700; font-display: swap; src: url("../assets/fonts/ui-700.woff2") format("woff2"); }
+/* The star (U+2605, ratings and favourites) is in none of the fonts above. Looking it up in the system fonts cost
+   ~440 ms of layout at 6x CPU on the first screen, so a 652-byte font with only that glyph covers it in every family and
+   weight the themes use (Helvetica/Arial only for this one character). Weight ranges (100 900) did not load in Chrome. */
+@font-face { font-family: "Hanken"; font-weight: 500; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
+@font-face { font-family: "Hanken"; font-weight: 700; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
+@font-face { font-family: "Hanken"; font-weight: 900; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
+@font-face { font-family: "Marquee"; font-weight: 900; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
+@font-face { font-family: "Helvetica"; font-weight: 400; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
+@font-face { font-family: "Helvetica"; font-weight: 700; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
+@font-face { font-family: "Arial"; font-weight: 400; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
+@font-face { font-family: "Arial"; font-weight: 700; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
 
 :root {
   --ink: #0c0c0e;
@@ -49,7 +60,9 @@ input { -webkit-user-select: text; user-select: text; }
 .login-brand h1 { font: 900 300px/0.8 var(--display); text-transform: uppercase; letter-spacing: -0.01em; animation: rise 0.9s var(--ease) both; }
 .login-brand h1 span { color: var(--accent); display: block; }
 .login-brand p { margin-top: 44px; max-width: 640px; font-size: 32px; line-height: 1.35; color: var(--text-2); animation: rise 0.9s var(--ease) 0.12s both; }
-.login-card { flex: 0 0 720px; padding: 52px 56px 44px; background: var(--panel); border-radius: 16px; box-shadow: 0 40px 80px rgba(0, 0, 0, 0.55); animation: rise 0.9s var(--ease) 0.2s both; }
+/* The card's top stays put: switching to the shorter M3U form (or a two-line error) only changes its bottom,
+   instead of re-centring the whole card and making it jump. */
+.login-card { align-self: flex-start; margin-top: 150px; flex: 0 0 720px; padding: 52px 56px 44px; background: var(--panel); border-radius: 16px; box-shadow: 0 40px 80px rgba(0, 0, 0, 0.55); animation: rise 0.9s var(--ease) 0.2s both; }
 .tabs { display: flex; margin-bottom: 8px; }
 .tabs .tab + .tab { margin-left: 12px; }
 .tab { flex: 1; padding: 18px 10px; background: var(--panel-hi); color: var(--text-2); border: none; border-radius: 10px; cursor: pointer; font-size: 26px; font-weight: 700; }
@@ -65,6 +78,16 @@ input { -webkit-user-select: text; user-select: text; }
 .btn:focus { outline: none; box-shadow: var(--ring); transform: scale(1.025); }
 .err { color: var(--danger); margin-top: 18px; min-height: 36px; font-size: 24px; font-weight: 700; line-height: 1.35; }
 .err:not(:empty) { padding: 14px 18px; border-radius: 10px; background: rgba(255, 122, 122, 0.12); }
+/* saved accounts above the tabs: one press signs in again */
+.login-card { position: relative; }
+.login-saved { margin-bottom: 26px; }
+.login-saved-title { margin-bottom: 12px; font-size: 20px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-3); }
+.login-saved-list { display: flex; flex-wrap: wrap; }
+.login-acct { max-width: 100%; margin: 0 12px 12px 0; padding: 14px 22px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: var(--panel-hi); color: #fff; border: none; border-radius: 10px; font-size: 24px; font-weight: 700; cursor: pointer; }
+.login-acct:focus { outline: none; box-shadow: var(--ring); }
+.login-card.has-saved .form label { margin-top: 14px; }
+.login-card.adding { padding-top: 92px; }
+.login-cancel { position: absolute; top: 16px; right: 20px; }
 .login-help { position: absolute; left: var(--gutter); bottom: 48px; font-size: 22px; color: var(--text-3); }
 .no-content-notice { position: absolute; right: var(--gutter); bottom: 48px; max-width: 960px; text-align: right; font-size: 22px; line-height: 1.35; color: var(--text-3); }
 
@@ -84,6 +107,9 @@ nav .navbtn + .navbtn { margin-left: 8px; }
 .dot.red { background: #ff4d5a; }
 .dot.green { background: #3ddc84; }
 .dot.blue { background: #4da3ff; }
+/* the Play key: a CSS triangle, so no font fallback is needed for a symbol glyph */
+.key-play { display: inline-block; width: 0; height: 0; margin: 0 10px 0 28px; border-style: solid; border-width: 7px 0 7px 12px; border-color: transparent transparent transparent currentColor; }
+html[dir="rtl"] .key-play { margin: 0 28px 0 10px; }
 
 .hero { position: absolute; z-index: 0; top: 0; left: 0; right: 0; height: 720px; overflow: hidden;
   background: radial-gradient(900px 520px at 80% 22%, rgba(229, 9, 20, 0.22), rgba(229, 9, 20, 0) 65%), var(--ink); }
@@ -144,6 +170,9 @@ nav .navbtn + .navbtn { margin-left: 8px; }
   transition: transform 0.18s var(--ease); } /* transform only: shadows and opacity repaint every frame on the TV */
 .card.poster { flex-basis: 206px; height: 309px; }
 .card.chip { flex-basis: 264px; height: 104px; }
+/* Continue Watching card while its series opens */
+.card.opening { animation: card-opening 0.9s ease-in-out infinite alternate; }
+@keyframes card-opening { from { opacity: 1; } to { opacity: 0.55; } }
 .card img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .card:focus { outline: none; transform: scale(1.08); z-index: 5; box-shadow: var(--ring), 0 28px 50px rgba(0, 0, 0, 0.7); }
 /* spotlight: while a row has focus, its other cards step back */
@@ -172,6 +201,7 @@ nav .navbtn + .navbtn { margin-left: 8px; }
 .spinner { position: absolute; top: 50%; left: 50%; width: 96px; height: 96px; margin: -48px 0 0 -48px; border: 9px solid rgba(255, 255, 255, 0.22); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; pointer-events: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .player-msg { position: absolute; top: 58%; left: 80px; right: 80px; z-index: 30; text-align: center; color: #fff; font-size: 32px; font-weight: 700; text-shadow: 2px 2px 8px #000; pointer-events: none; }
+.home-toast { z-index: 60; bottom: 110px; }
 .toast { position: absolute; left: 50%; bottom: 300px; transform: translateX(-50%); padding: 14px 32px; background: rgba(12, 12, 14, 0.85); border-radius: 40px; font-size: 30px; font-weight: 700; pointer-events: none; }
 
 /* controls overlay: "hide" also makes it unfocusable */
@@ -516,7 +546,7 @@ html[lang="ar"] #logout { font-size: 22px; padding: 10px 14px; }
 /* offline downloads */
 .card .dl-badge { position: absolute; top: 10px; right: 52px; padding: 4px 10px; border-radius: 8px; background: rgba(229, 9, 20, 0.92); color: #fff; font-size: 16px; font-weight: 700; letter-spacing: 0.04em; }
 .confirm-actions { display: flex; flex-direction: column; margin-top: 18px; }
-.confirm-actions .d-item + .d-item { margin-top: 12px; }
+.confirm-actions .d-item + .d-item { margin-top: 12px; } /* margin, not flex gap: webOS 6 Chromium 79 has no flex gap */
 .confirm-actions .d-item.primary { background: var(--accent); color: #fff; }
 #btn-dl.on { color: var(--accent); }
 
@@ -526,7 +556,7 @@ html[lang="ar"] #logout { font-size: 22px; padding: 10px 14px; }
 
 /* Recent: vertical tabs (Live TV / Movies / Series) */
 .rtabs { display: none; position: absolute; z-index: 3; left: 60px; top: 560px; flex-direction: column; }
-.rtab + .rtab { margin-top: 14px; }
+.rtabs .rtab + .rtab { margin-top: 14px; }
 .rtabs.on { display: flex; }
 html[dir="rtl"] .rtabs { left: auto; right: 60px; }
 .rtab { min-width: 220px; padding: 18px 26px; border-radius: 16px; border: 2px solid transparent; background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.7); font-size: 26px; font-weight: 600; text-align: start; cursor: pointer; }
@@ -563,6 +593,10 @@ html[dir="rtl"] .row h3.head-link::after { content: '\2039'; }
 .navbtn.searchnav .search-ico { width: 30px; height: 30px; margin-inline-end: 10px; fill: currentColor; flex: none; }
 .navbtn.searchnav:focus { border-color: #fff; }
 .search-form { margin: 0; padding: 0; }
+/* recent searches: one line of chips under the field (margins, not flex gap: Chromium 79) */
+.search-recent { margin-top: 18px; white-space: nowrap; overflow: hidden; max-width: 900px; }
+.qchip { display: inline-block; vertical-align: top; max-width: 320px; margin: 4px 14px 4px 0; padding: 10px 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 2px solid rgba(255, 255, 255, 0.35); border-radius: 30px; background: rgba(0, 0, 0, 0.5); color: #fff; font-size: 26px; font-weight: 700; cursor: pointer; }
+.qchip:focus { outline: none; background: #fff; color: #000; border-color: #fff; box-shadow: var(--ring); }
 .search-input { -webkit-appearance: none; appearance: none; box-sizing: border-box; }
 .search-input::-webkit-search-decoration, .search-input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
 /* cards that sit over the controls stay above them */
@@ -582,3 +616,50 @@ html:not([lang="ar"]) #theme-btn { padding-left: 14px; padding-right: 14px; min-
 .touchback.hidden { display: none; }
 .touchback svg { width: 36px; height: 36px; fill: currentColor; }
 html[dir="rtl"] .touchback svg { transform: scaleX(-1); }
+
+/* global search: one section per kind (Live / Movies / Series), each fills in on its own */
+.search-sec { pointer-events: auto; background: var(--ink); }
+.search-status { display: flex; align-items: baseline; padding: 14px var(--gutter) 18px; color: var(--text-3); font: 700 26px var(--ui); }
+.search-status b { margin-inline-end: 18px; font: 900 40px/1.2 var(--display); text-transform: uppercase; letter-spacing: 0.02em; color: var(--text-2, #cfcfd6); }
+.search-status.none b { color: var(--text-3); }
+/* "Try again" under an error, and after a search section that failed */
+.empty.has-action { flex-direction: column; }
+.empty.has-action > span { display: block; }
+.btn.empty-action { display: block; width: auto; margin: 32px auto 0; padding: 18px 48px; font-size: 28px; }
+.btn.search-retry { width: auto; margin-inline-start: 24px; padding: 8px 28px; font-size: 22px; }
+
+/* Android app: the native picture is drawn under the page, so the page is see-through while it plays.
+   Only the player's own controls, cards and drawers are painted on top. */
+html.nv-under, html.nv-under body, html.nv-under #app, html.nv-under #player { background: transparent !important; }
+html.nv-under #video { visibility: hidden; }
+html.nv-under #home, html.nv-under #login, html.nv-under .grain { display: none !important; }
+
+
+/* ---------- UI review fixes ---------- */
+/* Arabic keeps the Latin brand in capitals: lower-case "Kayan" had a descender that ran into "IPTV" on the sign-in screen */
+html[lang="ar"] .login-brand h1, html[lang="ar"] .logo { text-transform: uppercase !important; }
+/* the theme button shows only its dot (the name is hidden); no wide empty pill in Arabic, dot centred */
+html[lang="ar"] #theme-btn { min-width: 0; }
+#theme-btn .theme-dot { margin-inline-end: 0; }
+
+/* tiles with no artwork: the 3-line name used a 1.5 line height inside a box sized for 1.35, so the last line was cut in half */
+.card.noart .title > span:not(.sub) { line-height: 1.4; max-height: calc(3 * 1.4em); }
+.card.chip.noart .title > span:not(.sub) { max-height: calc(2 * 1.4em); }
+/* a one-line sub label ends with an ellipsis instead of stopping mid-sentence */
+.card .title .sub { white-space: nowrap; text-overflow: ellipsis; }
+/* Long titles end with "…" on the second line. The span has no padding, so the clamp cannot show a sliced third line. */
+.card .title > span:not(.sub) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* a long category name ends with "…" instead of running under the count */
+.row h3 > span:first-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.card.noart .title { max-width: 100%; min-width: 0; } /* a long sub label must not make the centred title wider than its tile */
+
+/* dialogs never grow past the screen: the list inside scrolls (the Arabic theme list was taller than 1080 px) */
+.picker-panel { display: flex; flex-direction: column; max-height: 960px; }
+.picker-panel > .picker-title, .picker-panel > .picker-sub { flex: none; }
+.picker-panel > #picker-list, .picker-panel > .theme-picker-list, .picker-panel > .confirm-actions { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 8px 0; margin: -8px -8px 0; }
+.theme-picker-list .d-item { padding-top: 12px; padding-bottom: 12px; }
+
+/* sections with no hero (Settings, Downloads, Favorites, empty and error messages): start under the menu instead of below an empty 540 px gap */
+html:not([data-theme="bento"]) #hero:empty { background: none; } /* no glow ending in a hard edge above the first row */
+html:not([data-theme="bento"]) #hero:empty + #rows { padding-top: 120px; scroll-padding-top: 120px; }
+html:not([data-theme="bento"]) #hero:empty + #rows > .empty { display: flex; align-items: center; justify-content: center; min-height: 780px; padding-top: 0; padding-bottom: 80px; text-align: center; }
