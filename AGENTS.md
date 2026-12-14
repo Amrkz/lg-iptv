@@ -20,7 +20,7 @@ One web app (`lg-iptv/`) is shipped to several platforms:
   - `settings.js`, `downloads.js`.
   - `app.js`: boot, auto-login, the Recent hero and tab rotation.
   - `i18n.js` and `lang-ar.js`: Arabic strings (no duplicate keys; RTL supported).
-- `lg-iptv/css/`: `styles.css` and `themes.css`.
+- `lg-iptv/css/`: `styles.css`, `themes.css`, and `readable.css` (loaded last: the minimum text sizes for viewing from 3 m).
 - `lg-iptv/lib/hls.min.js`.
 - `android-app/`, `tizen-app/`, `play/` and `store/`: platform wrappers and store assets.
 - `ios-app/`: iOS wrapper. `ios-app/scripts/copy-web.js` copies `lg-iptv/` into `ios-app/www/` and marks the page `plat-android plat-ios` (same touch stage-fit, HLS-first and downloads code as Android; the Android-only ExoPlayer plugin is skipped because `Capacitor.getPlatform()` is `ios`). iOS plays through `<video playsinline>` (native HLS, AirPlay and picture-in-picture allowed).
