@@ -166,6 +166,7 @@ nav .navbtn + .navbtn { margin-left: 8px; }
 .spinner { position: absolute; top: 50%; left: 50%; width: 96px; height: 96px; margin: -48px 0 0 -48px; border: 9px solid rgba(255, 255, 255, 0.22); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; pointer-events: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .player-msg { position: absolute; top: 58%; left: 80px; right: 80px; z-index: 30; text-align: center; color: #fff; font-size: 32px; font-weight: 700; text-shadow: 2px 2px 8px #000; pointer-events: none; }
+.home-toast { z-index: 60; bottom: 110px; }
 .toast { position: absolute; left: 50%; bottom: 300px; transform: translateX(-50%); padding: 14px 32px; background: rgba(12, 12, 14, 0.85); border-radius: 40px; font-size: 30px; font-weight: 700; pointer-events: none; }
 
 /* controls overlay: "hide" also makes it unfocusable */
@@ -598,6 +599,9 @@ html[lang="ar"] #theme-btn { min-width: 0; }
 .card.chip.noart .title > span:not(.sub) { max-height: calc(2 * 1.4em); }
 /* a one-line sub label ends with an ellipsis instead of stopping mid-sentence */
 .card .title .sub { white-space: nowrap; text-overflow: ellipsis; }
+/* Continue Watching card while its series opens */
+.card.opening { animation: card-opening 0.9s ease-in-out infinite alternate; }
+@keyframes card-opening { from { opacity: 1; } to { opacity: 0.55; } }
 .card.noart .title { max-width: 100%; min-width: 0; } /* a long sub label must not make the centred title wider than its tile */
 
 /* dialogs never grow past the screen: the list inside scrolls (the Arabic theme list was taller than 1080 px) */
