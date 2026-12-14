@@ -7,6 +7,10 @@ function log(line) {
   try { fs.appendFileSync('/tmp/kayan-proxy.log', String(line) + '\n'); } catch (e) {}
 }
 
+process.on('uncaughtException', function (err) {
+  log('uncaught ' + String(err && err.stack || err).slice(0, 600));
+});
+
 proxy.listen(18491, function (err, port) {
   log(err ? String(err.message || err) : ('boot ' + port));
 });

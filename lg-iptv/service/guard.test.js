@@ -23,7 +23,8 @@ check('blocks loopback, private, link-local, and documentation addresses', funct
   ['127.0.0.1', '127.0.0.2', '0.0.0.0', '10.1.2.3', '192.168.1.1', '172.16.0.1', '172.31.255.255',
     '169.254.169.254', '100.64.0.1', '192.0.2.1', '198.51.100.1', '203.0.113.1', '198.18.0.1',
     '224.0.0.1', '255.255.255.255', '2130706433', '0177.0.0.1', '0x7f000001', '127.1',
-    '::1', '::', 'fe80::1', 'fd00::1', 'fc00::1', 'ff02::1', '2001:db8::1', '::ffff:127.0.0.1', '::ffff:7f00:1'
+    '::1', '::', 'fe80::1', 'fd00::1', 'fc00::1', 'ff02::1', '2001:db8::1', '::ffff:127.0.0.1', '::ffff:7f00:1',
+    '::7f00:1', '::10.0.0.1', '64:ff9b::7f00:1', '64:ff9b::a00:1', '2002:7f00:1::1', '2002:a9fe:a9fe::1', 'fec0::1'
   ].forEach(function (item) {
     var got = host(item);
     assert.strictEqual(got.kind, 'ip', item);
@@ -32,7 +33,7 @@ check('blocks loopback, private, link-local, and documentation addresses', funct
 });
 
 check('allows ordinary public addresses', function () {
-  ['8.8.8.8', '1.1.1.1', '172.32.0.1', '11.0.0.1', '2001:4860:4860::8888'].forEach(function (item) {
+  ['8.8.8.8', '1.1.1.1', '172.32.0.1', '11.0.0.1', '2001:4860:4860::8888', '64:ff9b::808:808', '2002:808:808::1'].forEach(function (item) {
     var got = host(item);
     assert.strictEqual(got.kind, 'ip', item);
     assert.strictEqual(got.blocked, false, item);
