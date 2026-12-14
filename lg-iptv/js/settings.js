@@ -517,6 +517,8 @@ const Settings = (() => {
       help(tr('Red / Green / Yellow / Blue'), tr('Search · Favorites · Add the focused card to favorites · Next section')),
       help(tr('Live TV: Up / Down or CH+ / CH−'), tr('Next or previous channel')),
       help(tr('Live TV: number keys'), tr('Type a channel number; it opens after a moment, or press OK')),
+      help(tr('Live TV: OK or Left'), tr('Open the channel list')),
+      help(tr('Home: Play key'), tr('Jump back to the last live channel')),
       help(tr('Info'), tr('Show or hide what is on now and next')),
       help(tr('Guide'), tr('Replay guide, on channels with catch-up')),
       help(tr('Play / Pause · ◀◀ / ▶▶'), tr('Pause, or jump 10 s. On live TV ◀◀ starts the programme over')),
