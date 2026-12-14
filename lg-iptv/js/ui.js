@@ -175,7 +175,9 @@ const UI = (() => {
   // dozens of big pictures decoded at once starve the scrolling on the TV.
   // Runs after every render and on scroll (see app.js).
   const MAX_LOADS = 6;
-  const SLOT_MS = 15000;     // a picture that neither loads nor fails in this time gives its place back
+  const SLOT_MS = 6000;      // a picture that neither loads nor fails in this time gives its place back (a slow host held one for 12 s)
+  const HELPER_WAIT = 300;   // the first pictures wait this long at most for the TV helper (see API.imgReady)
+  let gate = 0;              // 0 = not asked yet, 1 = waiting for the helper, 2 = open
   let loading = 0;
   const waiting = [];        // pictures that are near the screen and wait for a free place
   let lazyQueued = false;
@@ -201,6 +203,15 @@ const UI = (() => {
   }
 
   function pumpImages() {
+    if (gate !== 2) {
+      if (gate === 0) {
+        gate = 1;
+        const open = () => { if (gate === 2) return; gate = 2; pumpImages(); };
+        if (window.API && API.imgReady) API.imgReady(HELPER_WAIT).then(open, open);
+        else open();
+      }
+      return;
+    }
     while (loading < MAX_LOADS && waiting.length) {
       const img = waiting.shift();
       img._queued = false;
@@ -328,8 +339,8 @@ const UI = (() => {
     slide.className = 'hero-slide' + (fade ? '' : ' instant');
     const src = safeUrl(item.icon || item.stream_icon || item.cover);
     if (src) {
-      // the background is blurred, so a small copy is enough
-      const bgSrc = window.API && API.imgUrl ? API.imgUrl(src, 185) : src;
+      // the same copy as the card (w=342): a separate small copy for the blurred background was a second download
+      const bgSrc = window.API && API.imgUrl ? API.imgUrl(src, 342) : src;
       const bg = document.createElement('div');
       bg.className = 'hero-bg';
       bg.style.backgroundImage = 'url(' + JSON.stringify(bgSrc) + ')';
