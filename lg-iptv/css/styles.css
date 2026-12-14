@@ -8,6 +8,17 @@
 @font-face { font-family: "Hanken"; font-weight: 500; font-display: swap; src: url("../assets/fonts/ar-500.woff2") format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF; }
 @font-face { font-family: "Hanken"; font-weight: 700; font-display: swap; src: url("../assets/fonts/ar-700.woff2") format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF; }
 @font-face { font-family: "Hanken"; font-weight: 700; font-display: swap; src: url("../assets/fonts/ui-700.woff2") format("woff2"); }
+/* The star (U+2605, ratings and favourites) is in none of the fonts above. Looking it up in the system fonts cost
+   ~440 ms of layout at 6x CPU on the first screen, so a 652-byte font with only that glyph covers it in every family and
+   weight the themes use (Helvetica/Arial only for this one character). Weight ranges (100 900) did not load in Chrome. */
+@font-face { font-family: "Hanken"; font-weight: 500; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
+@font-face { font-family: "Hanken"; font-weight: 700; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
+@font-face { font-family: "Hanken"; font-weight: 900; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
+@font-face { font-family: "Marquee"; font-weight: 900; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
+@font-face { font-family: "Helvetica"; font-weight: 400; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
+@font-face { font-family: "Helvetica"; font-weight: 700; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
+@font-face { font-family: "Arial"; font-weight: 400; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
+@font-face { font-family: "Arial"; font-weight: 700; font-display: block; src: url("../assets/fonts/star.woff") format("woff"); unicode-range: U+2605; }
 
 :root {
   --ink: #0c0c0e;

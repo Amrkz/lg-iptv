@@ -19,7 +19,8 @@
       var AR = '\u0639';
       Promise.all([
         document.fonts.load('900 52px Marquee'), document.fonts.load('500 26px Hanken'), document.fonts.load('700 26px Hanken'),
-        document.fonts.load('900 52px Marquee', AR), document.fonts.load('500 26px Hanken', AR), document.fonts.load('700 26px Hanken', AR)
+        document.fonts.load('900 52px Marquee', AR), document.fonts.load('500 26px Hanken', AR), document.fonts.load('700 26px Hanken', AR),
+        document.fonts.load('500 26px Hanken', '\u2605') // the star glyph (ratings, favourites)
       ]).then(reveal, reveal);
       setTimeout(reveal, 2500);
     })();
