@@ -288,6 +288,7 @@ I18n.add('ar', {
   'small': 'صغير',
   'Clock': 'الساعة',
   'Hide empty categories': 'إخفاء الفئات الفارغة',
+  'Large text & high contrast': 'نص كبير وتباين عالٍ',
   'Downloads & storage': 'التنزيلات والتخزين',
   'Free space': 'المساحة المتاحة',
   'Used by downloads': 'مستخدم للتنزيلات',

@@ -853,6 +853,7 @@ const App = (() => {
     if (a === 'theme') { openThemePicker(); return; }
     if (a === 'clock') { Settings.toggle('showClock'); refresh(); return; }
     if (a === 'hide-empty') { Settings.toggle('hideEmptyCats'); refresh(); return; }
+    if (a === 'big-text') { Settings.toggle('bigText'); refresh(); return; }
     if (a === 'open-dl') { openSection('dl', true); return; }
     if (a === 'clear-cache') {
       openConfirm(tr('Clear watch history'), tr('Remove Continue Watching, Recent, and watched lists? Downloads stay.'), [

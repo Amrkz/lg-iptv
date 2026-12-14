@@ -21,7 +21,8 @@ const Settings = (() => {
     accent: 'red',
     theme: 'default',
     showClock: true,
-    hideEmptyCats: false
+    hideEmptyCats: false,
+    bigText: false
   };
 
   const THEMES = [
@@ -195,6 +196,10 @@ const Settings = (() => {
     if (key === 'showClock') {
       const el = document.getElementById('clock');
       if (el) el.classList.toggle('hidden', !val);
+    }
+    if (key === 'bigText') { // Large text & high contrast
+      const cl = document.documentElement.classList;
+      if (val) cl.add('big-text'); else cl.remove('big-text');
     }
     if (key === 'aspect') API.pref('aspect', val);
     if (key === 'audioLang') API.pref('audioLang', val || '');
@@ -478,7 +483,8 @@ const Settings = (() => {
       item(tr('Language'), (window.I18n && I18n.lang === 'ar') ? 'العربية' : 'English', 'language'),
       item(tr('Accent colour'), tr(String(get('accent'))), 'accent'),
       item(tr('Clock'), onOff(get('showClock')), 'clock'),
-      item(tr('Hide empty categories'), onOff(get('hideEmptyCats')), 'hide-empty')
+      item(tr('Hide empty categories'), onOff(get('hideEmptyCats')), 'hide-empty'),
+      item(tr('Large text & high contrast'), onOff(get('bigText')), 'big-text')
     ];
     cats.push({ category_id: 'appear', category_name: tr('Appearance'), kind: 'settings', limit: 10 });
 

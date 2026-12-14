@@ -1297,3 +1297,32 @@ html[data-theme="swiss"]:not([lang="ar"]) nav .navbtn { padding-left: 8px; paddi
 
 /* Clay: tiles with no artwork are painted dark by the app, so their name must stay white (it was dark-on-dark and unreadable) */
 html[data-theme="clay"] .card.noart .title, html[data-theme="clay"] .card.chip.noart .title { color: #fff; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); }
+
+
+/* ---------- Large text & high contrast (Settings → Appearance) ----------
+   html.big-text is set by settings.js. Larger reading text, stronger secondary text (through --text-2 / --text-3, so each theme keeps its light or dark scheme), a thicker focus ring,
+   and the unfocused cards in a row stay readable. The top-bar labels keep their size (the bar is full). */
+html.big-text { --text-2: #f0f0f4; --text-3: #dcdce2; --ring: 0 0 0 7px #fff; }
+html.big-text .hint { font-size: 24px; color: #e6e6ea; }
+html.big-text .card .title { font-size: 26px; line-height: 1.3; }
+html.big-text .card .title .sub { font-size: 22px; color: #f0f0f4; }
+html.big-text .card .qual, html.big-text .card .dl-badge { font-size: 22px; }
+html.big-text .row-items:focus-within .card:not(:focus) { opacity: 0.8; }
+html.big-text .row h3 .count { font-size: 26px; }
+html.big-text .hero p { font-size: 30px; }
+html.big-text .hero-kicker, html.big-text .up-kicker { font-size: 24px; }
+html.big-text .form label { font-size: 24px; }
+html.big-text .login-help, html.big-text .no-content-notice { font-size: 26px; }
+html.big-text .empty, html.big-text .d-empty { font-size: 32px; }
+html.big-text .picker-sub { font-size: 28px; }
+html.big-text .picker .d-item, html.big-text #player .d-item { font-size: 30px; }
+html.big-text .d-item .d-sub, html.big-text .theme-picker-list .d-item .d-sub { font-size: 24px; }
+html.big-text .d-item:focus .d-sub { color: #333; }
+html.big-text .bn-line { font-size: 32px; }
+html.big-text .bn-line.dim { font-size: 28px; color: #e6e6ea; }
+html.big-text .cb-sub, html.big-text .pc-meta, html.big-text .pc-plot { font-size: 30px; }
+html.big-text #player .plabel { font-size: 24px; }
+html.big-text .toast { font-size: 30px; }
+/* light themes: dark text on light panels, so "brighter" means darker there (Skeuo keeps light text on leather, but its top bar is light metal) */
+html.big-text[data-theme="neo"], html.big-text[data-theme="swiss"], html.big-text[data-theme="clay"] { --text-2: #1a1a1e; --text-3: #2c2c32; }
+html.big-text[data-theme="neo"] .hint, html.big-text[data-theme="swiss"] .hint, html.big-text[data-theme="skeuo"] .hint, html.big-text[data-theme="clay"] .hint { color: #111; }
