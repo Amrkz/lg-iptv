@@ -146,6 +146,7 @@ I18n.add('ar', {
   'Starting over': 'البدء من جديد',
   'Added to favorites': 'أُضيف إلى المفضلة',
   'Removed from favorites': 'أُزيل من المفضلة',
+  'This cannot be added to favorites': 'لا يمكن إضافة هذا إلى المفضلة',
 
   // live channels and replay
   'No previous channel': 'لا توجد قناة سابقة',
