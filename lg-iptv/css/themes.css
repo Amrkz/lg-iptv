@@ -30,7 +30,7 @@
 html[data-theme="glass"] #frost { display: block; }
 html[data-theme="glass"] #home > .topbar,
 html[data-theme="glass"] #home > .hero,
-html[data-theme="glass"] #home > .rows { position: relative; z-index: 1; }
+html[data-theme="glass"] #home > .rows { position: absolute; z-index: 1; }
 html[data-theme="glass"] #home > .hero { z-index: 0; }
 html[data-theme="glass"] #home > .rows { z-index: 1; }
 html[data-theme="glass"] #home > .topbar { z-index: 10; }
@@ -1281,3 +1281,19 @@ html[data-theme] #home > .rows, html[data-theme] #home > .rows .row { background
 html[data-theme="neo"] #home { background: #fff5e8; }
 html[data-theme="swiss"] #home { background: #fff; }
 html[data-theme="neo"]:not([lang="ar"]) .navbtn { font-size: 23px; padding-left: 14px; padding-right: 14px; }
+
+
+/* ---------- menu fit (UI review) ----------
+   The English menu in Glass, Neo, Bento, Skeuo and Swiss is wider than the 1744 px between the gutters, so the flex row squeezed the
+   clock to nothing (Swiss even pushed Logout past the gutter). The clock keeps its size and those menus give back some padding. */
+.clock { flex: none; }
+html:not([lang="ar"]) nav { margin-left: 12px; }
+html:not([lang="ar"]) .clock { margin-inline-start: 6px; margin-inline-end: 6px; }
+html[data-theme="glass"]:not([lang="ar"]) nav .navbtn,
+html[data-theme="skeuo"]:not([lang="ar"]) nav .navbtn { padding-left: 16px; padding-right: 16px; }
+html[data-theme="neo"]:not([lang="ar"]) nav .navbtn { padding-left: 11px; padding-right: 11px; }
+html[data-theme="bento"]:not([lang="ar"]) nav .navbtn { padding-left: 18px; padding-right: 18px; }
+html[data-theme="swiss"]:not([lang="ar"]) nav .navbtn { padding-left: 8px; padding-right: 8px; }
+
+/* Clay: tiles with no artwork are painted dark by the app, so their name must stay white (it was dark-on-dark and unreadable) */
+html[data-theme="clay"] .card.noart .title, html[data-theme="clay"] .card.chip.noart .title { color: #fff; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); }
