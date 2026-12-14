@@ -120,7 +120,9 @@ function loadPlayer(opts) {
   }
   Hls.Events = { MANIFEST_PARSED: 'manifest', ERROR: 'error', AUDIO_TRACKS_UPDATED: 'audio', SUBTITLE_TRACKS_UPDATED: 'subs' };
   Hls.ErrorTypes = { NETWORK_ERROR: 'networkError', MEDIA_ERROR: 'mediaError' };
-  sb.Hls = Hls;
+  if (!opts.noHls) sb.Hls = Hls;
+  sb.HlsImpl = Hls;
+  doc.head = mk('head');
   vm.createContext(sb);
   vm.runInContext(SRC, sb);
   var env = { P: sb.Player, clock: clock, sb: sb, calls: calls, doc: doc, el: function (id) { return doc.getElementById(id); } };
@@ -349,6 +351,39 @@ test('hls.js network errors: two quiet retries, then the failure path; a recover
     env.video.dispatchEvent({ type: 'playing' });         // it recovered
     h.handlers.error('error', err);
     assert.strictEqual(h.loads, 3, 'a new outage after a recovery is retried again');
+  });
+});
+
+test('hls.js is not in the page at start: it is loaded once, only when the TV player failed', function () {
+  var env = loadPlayer({ noHls: true });
+  env.P.play(liveCtx(1));
+  var scripts = function () { return env.doc.head.children.filter(function (c) { return c.tagName === 'SCRIPT'; }); };
+  return flush().then(function () {
+    assert.strictEqual(scripts().length, 0, 'the TV player goes first without hls.js');
+    return env.advance(9000); // the TV player never starts: the page player is next
+  }).then(function () {
+    assert.strictEqual(scripts().length, 1);
+    assert.strictEqual(scripts()[0].src, 'lib/hls.min.js');
+    assert.strictEqual(env.sb.hlsLog.length, 0, 'nothing plays before the script is in');
+    env.sb.Hls = env.sb.HlsImpl;
+    scripts()[0].onload();
+    return flush();
+  }).then(function () {
+    assert.strictEqual(env.sb.hlsLog.length, 1, 'the page player opened the stream once hls.js arrived');
+  });
+});
+
+test('hls.js that cannot be loaded leaves the TV player and the failure message, and is not asked for again', function () {
+  var env = loadPlayer({ noHls: true });
+  env.P.play(liveCtx(1));
+  var scripts = function () { return env.doc.head.children.filter(function (c) { return c.tagName === 'SCRIPT'; }); };
+  return env.advance(9000).then(function () {
+    assert.strictEqual(scripts().length, 1);
+    scripts()[0].onerror();
+    return env.advance(20000);
+  }).then(function () {
+    assert.strictEqual(scripts().length, 1, 'a missing hls.js is asked for once');
+    assert.strictEqual(env.sb.hlsLog.length, 0);
   });
 });
 

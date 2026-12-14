@@ -778,7 +778,7 @@ const Player = (() => {
   function fail() {
     const original = curSource || (info && info.url) || startUrl;
     if (engine === 'js' && !triedNative) { start(original, 'native'); return; }
-    if (engine === 'native' && !triedJs && window.Hls && window.MediaSource) { start(original, 'js'); return; }
+    if (engine === 'native' && !triedJs && hlsUsable()) { start(original, 'js'); return; }
     if (alts.length) { // try the next format or link once
       const a = alts.shift();
       triedJs = false; triedNative = false; engine = '';
@@ -1048,6 +1048,23 @@ const Player = (() => {
     back();
   }
 
+  // hls.js is only the fallback player (the TV's own player goes first), so it is not in index.html:
+  // parsing it there held the first paint back by ~285 ms on the TV. It is loaded the first time it is needed.
+  let hlsLoad = null, hlsFailed = false;
+  function loadHls() {
+    if (window.Hls) return Promise.resolve(true);
+    if (hlsLoad) return hlsLoad;
+    hlsLoad = new Promise(resolve => {
+      const s = document.createElement('script');
+      s.src = 'lib/hls.min.js';
+      s.onload = () => { hlsLoad = null; resolve(!!window.Hls); };
+      s.onerror = () => { hlsLoad = null; hlsFailed = true; resolve(false); };
+      (document.head || document.documentElement).appendChild(s);
+    });
+    return hlsLoad;
+  }
+  function hlsUsable() { return !!window.MediaSource && (!!window.Hls || !hlsFailed); }
+
   function start(url, mode) {
     const token = ++playToken;
     curSource = url;
@@ -1063,7 +1080,14 @@ const Player = (() => {
     if (!mode) mode = 'native';
     const lan = mode !== 'js';
     if (useExo()) { startExo(url); return; } // Android app: native player, provider address as is
-    const run = (playUrl) => { if (token === playToken) startNow(playUrl, mode); };
+    const run = (playUrl) => {
+      if (token !== playToken) return;
+      if (mode === 'js' && !window.Hls && window.MediaSource && /\.m3u8(\?|$)/i.test(playUrl || '')) {
+        loadHls().then(() => { if (token === playToken) startNow(playUrl, mode); }); // no hls.js: startNow uses the TV player
+        return;
+      }
+      startNow(playUrl, mode);
+    };
     if (window.API && API.proxyUrl) API.proxyUrl(url, lan).then(run, () => run(url));
     else run(url);
   }
