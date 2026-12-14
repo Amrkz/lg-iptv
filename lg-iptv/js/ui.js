@@ -73,10 +73,13 @@ const UI = (() => {
       }
       const itemsEl = document.createElement('div');
       itemsEl.className = 'row-items' + (cat.grid ? ' grid' : '');
+      itemsEl.setAttribute('role', 'group'); // audio guidance names the row before its first card
+      itemsEl.setAttribute('aria-label', nm.textContent);
       items.forEach((it, idx) => {
         const card = document.createElement('div');
         card.className = 'card' + (it.cat ? ' chip' : '') + (!it.cat && (rk === 'movies' || rk === 'series') ? ' poster' : '');
         card.tabIndex = 0;
+        card.setAttribute('role', 'button');
         const name = it.name || it.title || '';
         const src = safeUrl(it.icon || it.stream_icon || it.cover);
         if (src) {
@@ -112,6 +115,7 @@ const UI = (() => {
         const star = document.createElement('div');
         star.className = 'star';
         star.textContent = '★';
+        star.setAttribute('aria-hidden', 'true'); // said in the card's label instead
         star.style.display = handlers.isFav && handlers.isFav(it, rk) ? 'block' : 'none';
         card.appendChild(star);
         if (it._qualities && it._qualities.length > 1) {
@@ -142,6 +146,16 @@ const UI = (() => {
         }
 
         const pos = idx + 1;
+        // what audio guidance reads on focus: name, second line, favourite, progress, place in the row
+        const labelCard = (fav) => {
+          const parts = [name];
+          if (it.sub) parts.push(it.sub);
+          if (fav) parts.push(tr('Favorited'));
+          if (pct > 0) parts.push(tr('{n}% watched', { n: Math.min(100, Math.round(pct * 100)) }));
+          if (total > 1) parts.push(tr('{i} of {n}', { i: pos, n: total }));
+          card.setAttribute('aria-label', parts.join(', '));
+        };
+        labelCard(star.style.display === 'block');
         card.addEventListener('focus', () => {
           if (countEl) countEl.textContent = pos + ' / ' + total; // where am I in this row
           if (handlers.focus) handlers.focus(it, rk);
@@ -158,7 +172,7 @@ const UI = (() => {
           else if (e.keyCode === KEYS.YELLOW) {
             e.preventDefault();
             const r = handlers.fav ? handlers.fav(it, rk) : null;
-            if (r === true || r === false) star.style.display = r ? 'block' : 'none';
+            if (r === true || r === false) { star.style.display = r ? 'block' : 'none'; labelCard(r); }
           }
         });
         itemsEl.appendChild(card);
