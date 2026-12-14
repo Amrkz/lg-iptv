@@ -135,30 +135,65 @@ const API = (() => {
     return 'live';
   }
 
+  // One pass over the text with indexOf: no split into a line array, no regex per line.
+  // The output is the same as the regex version it replaced (api.test.js compares the two on edge cases
+  // and a 20k-entry playlist); it is about 2x faster (20k entries: 458 -> 225 ms at 6x CPU, ~520 ms on the TV before).
+  function m3uAttr(line, name) { // the value of name="..." (first occurrence), or null
+    const at = line.indexOf(name + '="');
+    if (at < 0) return null;
+    const from = at + name.length + 2;
+    const end = line.indexOf('"', from);
+    return end < 0 ? null : line.substring(from, end);
+  }
+  function m3uTitle(line) {
+    // the title is everything after the first comma that is not inside a quoted attribute
+    let k = 0;
+    for (;;) {
+      const comma = line.indexOf(',', k), quote = line.indexOf('"', k);
+      if (comma < 0) return null;
+      if (quote < 0 || comma < quote) {
+        let t = line.substring(comma + 1);
+        if (t.indexOf('"') >= 0) t = t.replace(/"[^"]*"/g, '""'); // quoted text in a title was always blanked
+        return t;
+      }
+      const close = line.indexOf('"', quote + 1);
+      if (close < 0) { // a lone quote is plain text
+        k = quote + 1;
+        continue;
+      }
+      k = close + 1;
+    }
+  }
   function parseM3U(text) {
-    const lines = text.split(/\r?\n/);
     const items = [];
-    let cur = null, extgrp = '';
-    lines.forEach(line => {
-      line = line.trim();
-      if (line.indexOf('#EXTGRP:') === 0) {
-        extgrp = line.slice(8).trim();
-        if (cur && !cur.titled && extgrp) cur.group = extgrp; // the tag may also come after #EXTINF
-      } else if (line.indexOf('#EXTINF') === 0) {
-        // blank out quoted attributes first, so the title is everything after the first remaining comma
-        const nameMatch = line.replace(/"[^"]*"/g, '""').match(/,(.*)$/);
-        const logoMatch = line.match(/tvg-logo="([^"]*)"/);
-        const groupMatch = line.match(/group-title="([^"]*)"/);
-        const idMatch = line.match(/tvg-id="([^"]*)"/);
-        cur = {
-          name: nameMatch && nameMatch[1].trim() ? nameMatch[1].trim() : tr('Unknown'),
-          icon: logoMatch ? logoMatch[1] : '',
-          group: groupMatch && groupMatch[1] ? groupMatch[1] : (extgrp || tr('Other')),
-          titled: !!(groupMatch && groupMatch[1]),
-          tvg: idMatch ? idMatch[1] : '', // the XMLTV channel id
-          url: ''
-        };
-      } else if (line && line.charAt(0) !== '#' && cur) {
+    const n = text.length;
+    let cur = null, extgrp = '', pos = 0;
+    while (pos <= n) {
+      let nl = text.indexOf('\n', pos);
+      if (nl < 0) nl = n;
+      const line = text.substring(pos, nl).trim();
+      pos = nl + 1;
+      if (!line) continue;
+      if (line.charCodeAt(0) === 35) { // '#'
+        if (line.indexOf('#EXTGRP:') === 0) {
+          extgrp = line.slice(8).trim();
+          if (cur && !cur.titled && extgrp) cur.group = extgrp; // the tag may also come after #EXTINF
+        } else if (line.indexOf('#EXTINF') === 0) {
+          const title = m3uTitle(line);
+          const name = title !== null ? title.trim() : '';
+          const logo = m3uAttr(line, 'tvg-logo');
+          const group = m3uAttr(line, 'group-title');
+          const id = m3uAttr(line, 'tvg-id');
+          cur = {
+            name: name || tr('Unknown'),
+            icon: logo !== null ? logo : '',
+            group: group || extgrp || tr('Other'),
+            titled: !!group,
+            tvg: id !== null ? id : '', // the XMLTV channel id
+            url: ''
+          };
+        }
+      } else if (cur) {
         cur.url = line;
         cur.type = classify(line);
         delete cur.titled;
@@ -166,7 +201,7 @@ const API = (() => {
         cur = null;
         extgrp = '';
       }
-    });
+    }
     return items;
   }
 
