@@ -40,9 +40,6 @@ I18n.add('ar', {
   'Nothing here yet.': 'لا يوجد شيء هنا بعد.',
   'Could not load: {msg}': 'تعذّر التحميل: {msg}',
   'Could not load episodes: {msg}': 'تعذّر تحميل الحلقات: {msg}',
-  'Opening {name}…': 'جارٍ فتح {name}…',
-  'The episode list has changed. Playing the saved episode.': 'تغيّرت قائمة الحلقات. سيتم تشغيل الحلقة المحفوظة.',
-  'The episode list did not load. Playing the saved episode.': 'لم يتم تحميل قائمة الحلقات. سيتم تشغيل الحلقة المحفوظة.',
   'Choose a version to play': 'اختر نسخة للتشغيل',
 
   // recent and history
@@ -63,6 +60,9 @@ I18n.add('ar', {
   'No series match.': 'لا توجد مسلسلات مطابقة.',
   'No results for "{q}".': 'لا توجد نتائج لـ "{q}".',
   'Search failed: {msg}': 'فشل البحث: {msg}',
+  'Opening {name}…': 'جارٍ فتح {name}…',
+  'The episode list has changed. Playing the saved episode.': 'تغيّرت قائمة الحلقات. سيتم تشغيل الحلقة المحفوظة.',
+  'The episode list did not load. Playing the saved episode.': 'لم يتم تحميل قائمة الحلقات. سيتم تشغيل الحلقة المحفوظة.',
   'Channels, movies, series': 'قنوات، أفلام، مسلسلات',
   'Press OK to type. Press Down for results.': 'اضغط OK للكتابة. اضغط للأسفل لعرض النتائج.',
   'Type, then press OK or Enter to search. Press Down for results.': 'اكتب ثم اضغط OK أو Enter للبحث. اضغط للأسفل لعرض النتائج.',
