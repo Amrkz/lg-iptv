@@ -19,7 +19,11 @@ const App = (() => {
   }
 
   function favOf(item, kind) {
-    if (kind === 'series' && !item.url) return null; // xtream series: nothing playable yet
+    if ((kind === 'series' || kind === 'fav') && !item.url) {
+      // an Xtream series is saved as the series itself and opens its episodes from Favorites
+      if (item.series_id == null || item.series_id === '') return null;
+      return { key: 'series:' + item.series_id, name: item.name || item.title || '', series_id: item.series_id, icon: item.cover || item.icon || item.stream_icon || '', cover: item.cover || item.icon || '', plot: item.plot || '' };
+    }
     const url = API.streamUrl(item, kind);
     if (!url) return null;
     return { key: url, name: item.name || item.title || '', url, icon: item.icon || item.stream_icon || item.cover || '' };
@@ -455,13 +459,23 @@ const App = (() => {
     run(0, false);
   }
 
+  // A short message. The player's toast sits inside the player screen, which is hidden on the home screen,
+  // so home gets its own pill.
+  let homeToastT = null;
   function toastHome(text) {
-    if (window.Player && Player.toast) { Player.toast(text, 1800); return; }
-    const el = UI.$('#toast');
-    if (!el) return;
+    if (window.Player && Player.toast && !UI.$('#player').classList.contains('hidden')) { Player.toast(text, 1800); return; }
+    let el = document.getElementById('home-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'home-toast';
+      el.className = 'toast home-toast hidden';
+      el.setAttribute('role', 'status');
+      UI.$('#home').appendChild(el);
+    }
     el.textContent = text;
     el.classList.remove('hidden');
-    setTimeout(() => el.classList.add('hidden'), 1800);
+    clearTimeout(homeToastT);
+    homeToastT = setTimeout(() => el.classList.add('hidden'), 2200);
   }
 
   // ---------- hero extras: TV guide for channels, details for movies ----------
@@ -547,10 +561,21 @@ const App = (() => {
     pick: (item, kind, list) => pick(item, kind, list),
     fav: (item, kind) => {
       const f = favOf(item, kind);
-      if (!f) return null;
+      if (!f) {
+        if (!item._set && !item.cat && !item._bento && !item._dlAction) toastHome(tr('This cannot be added to favorites'));
+        return null;
+      }
       const on = API.toggleFav(f);
       favKeys[f.key] = !!on;
-      if (kind === 'fav') showFavs(true);
+      toastHome(on ? '\u2605 ' + tr('Added to favorites') : tr('Removed from favorites'));
+      if (kind === 'fav') { // the list redraws; the cursor goes to the card that took the removed one's place
+        const before = Array.from(rows().querySelectorAll('.card'));
+        const idx = Math.max(0, before.indexOf(document.activeElement));
+        showFavs(true);
+        const now = Array.from(rows().querySelectorAll('.card'));
+        if (now.length) place(now[Math.min(idx, now.length - 1)]);
+        else focusNav();
+      }
       return on;
     },
     isFav: (item, kind) => {
@@ -697,6 +722,7 @@ const App = (() => {
     }
     if (item.cat) { showCategory(currentKind, item.cat); return; }
     if (item._variants && item._variants.length > 1) { openPicker(item, kind); return; }
+    if (kind === 'fav' && !item.url && item.series_id != null && item.series_id !== '') { showEpisodes(item); return; } // a saved series
     if (kind === 'series' && !item.url) { showEpisodes(item); return; }
     if (item._cont && item._cont.sid) { openContinue(item._cont); return; }
     const url = API.streamUrl(item, kind);

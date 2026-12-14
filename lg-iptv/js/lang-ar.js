@@ -40,6 +40,7 @@ I18n.add('ar', {
   'Nothing here yet.': 'لا يوجد شيء هنا بعد.',
   'Could not load: {msg}': 'تعذّر التحميل: {msg}',
   'Could not load episodes: {msg}': 'تعذّر تحميل الحلقات: {msg}',
+  'This cannot be added to favorites': 'لا يمكن إضافة هذا إلى المفضلة',
   'Choose a version to play': 'اختر نسخة للتشغيل',
 
   // recent and history
