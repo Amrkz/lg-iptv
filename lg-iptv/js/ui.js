@@ -32,18 +32,35 @@ const UI = (() => {
     firstFocus(name);
   }
 
-  function setMessage(container, text) {
+  // action (optional): { label, run, focus } adds one button under the text, e.g. "Try again".
+  // With focus, the button takes the cursor (the card that had it is gone).
+  function setMessage(container, text, action) {
     container.innerHTML = '';
     const d = document.createElement('div');
     d.className = 'empty';
-    d.textContent = text;
+    if (!action) { d.textContent = text; container.appendChild(d); return null; }
+    d.classList.add('has-action');
+    const t = document.createElement('span');
+    t.textContent = text;
+    t.dir = 'auto';
+    d.appendChild(t);
+    const b = document.createElement('button');
+    b.className = 'btn primary empty-action';
+    b.textContent = action.label;
+    b.addEventListener('click', () => action.run());
+    d.appendChild(b);
     container.appendChild(d);
+    if (action.focus) { try { b.focus({ preventScroll: true }); } catch (e) { b.focus(); } }
+    return b;
   }
 
   // handlers: { pick(item, kind, rowItems), fav(item, kind) -> bool|null, isFav(item, kind) -> bool, progress(item, kind) -> 0..1 }
-  function renderRows(container, categories, itemsByCat, kind, handlers) {
-    container.innerHTML = '';
-    container.scrollTop = 0;
+  // append = add these rows under the ones already shown (shelves that arrived later), keeping focus and scroll
+  function renderRows(container, categories, itemsByCat, kind, handlers, append) {
+    if (!append) {
+      container.innerHTML = '';
+      container.scrollTop = 0;
+    }
     let count = 0;
     (categories || []).forEach(cat => {
       const rk = cat.kind || kind; // a row may carry its own kind (search results)
@@ -54,6 +71,7 @@ const UI = (() => {
       count++;
       const row = document.createElement('div');
       row.className = 'row';
+      row.dataset.cat = String(cat.category_id || '');
       const h3 = document.createElement('h3');
       const nm = document.createElement('span');
       nm.dir = 'auto'; // Arabic reads right-to-left, the heading stays on the left gutter
@@ -73,10 +91,19 @@ const UI = (() => {
       }
       const itemsEl = document.createElement('div');
       itemsEl.className = 'row-items' + (cat.grid ? ' grid' : '');
-      items.forEach((it, idx) => {
+      itemsEl.setAttribute('role', 'group'); // audio guidance names the row before its first card
+      itemsEl.setAttribute('aria-label', nm.textContent);
+      // all = the whole list (not only the cards drawn), so channel up/down in the player covers the full category
+      const ctx = { items, all, rk, total, countEl, handlers, built: 0, make: null };
+      itemsEl._ctx = ctx;
+      wireRow(itemsEl, ctx);
+      const makeCard = (it, idx) => {
         const card = document.createElement('div');
         card.className = 'card' + (it.cat ? ' chip' : '') + (!it.cat && (rk === 'movies' || rk === 'series') ? ' poster' : '');
         card.tabIndex = 0;
+        card._item = it; // kept so a later refresh can redraw the star and progress bar in place
+        card._rk = rk;
+        card.setAttribute('role', 'button');
         const name = it.name || it.title || '';
         const src = safeUrl(it.icon || it.stream_icon || it.cover);
         if (src) {
@@ -112,6 +139,7 @@ const UI = (() => {
         const star = document.createElement('div');
         star.className = 'star';
         star.textContent = '★';
+        star.setAttribute('aria-hidden', 'true'); // said in the card's label instead
         star.style.display = handlers.isFav && handlers.isFav(it, rk) ? 'block' : 'none';
         card.appendChild(star);
         if (it._qualities && it._qualities.length > 1) {
@@ -142,40 +170,161 @@ const UI = (() => {
         }
 
         const pos = idx + 1;
-        card.addEventListener('focus', () => {
-          if (countEl) countEl.textContent = pos + ' / ' + total; // where am I in this row
-          if (handlers.focus) handlers.focus(it, rk);
-        });
-        card.addEventListener('blur', () => { if (countEl) countEl.textContent = total; });
-        // Magic Remote pointer: hovering a card focuses it, so the hero and spotlight follow
-        card.addEventListener('mouseenter', () => {
-          if (window.pointerAiming && !window.pointerAiming()) return; // remote movement scrolls tiles under a resting cursor
-          if (document.activeElement !== card) { try { card.focus({ preventScroll: true }); } catch (e) { card.focus(); } }
-        });
-        card.addEventListener('click', () => handlers.pick(it, rk, items));
-        card.addEventListener('keydown', (e) => {
-          if (e.keyCode === KEYS.ENTER) { e.preventDefault(); handlers.pick(it, rk, items); }
-          else if (e.keyCode === KEYS.YELLOW) {
-            e.preventDefault();
-            const r = handlers.fav ? handlers.fav(it, rk) : null;
-            if (r === true || r === false) star.style.display = r ? 'block' : 'none';
-          }
-        });
-        itemsEl.appendChild(card);
-      });
+        // what audio guidance reads on focus: name, second line, favourite, progress, place in the row
+        // also kept on the card, so refreshCards() and the yellow key can say the new favourite / progress
+        const labelCard = (fav, p) => {
+          const pc = p === undefined ? pct : p;
+          const parts = [name];
+          if (it.sub) parts.push(it.sub);
+          if (fav) parts.push(tr('Favorited'));
+          if (pc > 0) parts.push(tr('{n}% watched', { n: Math.min(100, Math.round(pc * 100)) }));
+          if (total > 1) parts.push(tr('{i} of {n}', { i: pos, n: total }));
+          card.setAttribute('aria-label', parts.join(', '));
+        };
+        labelCard(star.style.display === 'block');
+        card._label = labelCard;
+        card._i = idx; // focus, pointer, click and keys are handled once per row (wireRow)
+        return card;
+      };
+      ctx.make = makeCard;
+      // a sideways row builds its first cards now and the rest when the cursor gets near them or the TV is idle
+      const first = cat.grid ? items.length : Math.min(items.length, FIRST_CARDS);
+      for (let i = 0; i < first; i++) itemsEl.appendChild(makeCard(items[i], i));
+      ctx.built = first;
+      if (first < items.length) pendingFill.push(itemsEl);
       row.appendChild(h3);
       row.appendChild(itemsEl);
       container.appendChild(row);
     });
-    if (!count) setMessage(container, tr('Nothing here yet.'));
+    if (!count && !append) setMessage(container, tr('Nothing here yet.'));
     lazyImages(container);
+    scheduleFill(container);
+  }
+
+  // ---- fewer cards up front ----
+  // A card costs ~1 ms to build and lay out on the TV, and the home screen had ~360 of them (a 1000-chip
+  // "All categories" row alone took ~1 s). Sideways rows now build their first FIRST_CARDS cards at once; the rest are
+  // added when the cursor comes within MORE_AT cards of the end, and otherwise in idle time, so the final page is the same.
+  const FIRST_CARDS = 14;
+  const MORE_AT = 6;
+  const pendingFill = [];
+  let fillQueued = false;
+
+  function moreCards(itemsEl, upTo) {
+    const ctx = itemsEl._ctx;
+    if (!ctx || ctx.built >= ctx.items.length) return false;
+    const end = Math.min(upTo, ctx.items.length);
+    const frag = document.createDocumentFragment();
+    for (let i = ctx.built; i < end; i++) frag.appendChild(ctx.make(ctx.items[i], i));
+    ctx.built = end;
+    itemsEl.appendChild(frag);
+    return true;
+  }
+
+  // build every card still waiting in the rows of a container (to find a card that is not drawn yet)
+  function fillAll(container) {
+    const els = container.querySelectorAll('.row-items');
+    let added = false;
+    for (let i = 0; i < els.length; i++) { const ctx = els[i]._ctx; if (ctx && moreCards(els[i], ctx.items.length)) added = true; }
+    if (added) lazyImages(container);
+  }
+
+  function scheduleFill(container) {
+    if (fillQueued || !pendingFill.length) return;
+    fillQueued = true;
+    const ric = window.requestIdleCallback
+      ? (cb) => window.requestIdleCallback(cb, { timeout: 1500 })
+      : (cb) => setTimeout(() => cb({ timeRemaining: () => 8, didTimeout: false }), 40);
+    const run = (deadline) => {
+      fillQueued = false;
+      let added = null;
+      while (pendingFill.length) {
+        const el = pendingFill[0];
+        const ctx = el._ctx;
+        if (!ctx || ctx.built >= ctx.items.length || !document.documentElement.contains(el)) { pendingFill.shift(); continue; } // done, or the screen was replaced
+        if (deadline.timeRemaining() < 4 && !deadline.didTimeout) break;
+        if (moreCards(el, ctx.built + 8)) added = (el.closest && el.closest('#rows')) || container;
+        if (deadline.didTimeout) break; // a busy TV: a little at a time
+      }
+      if (added) lazyImages(added);
+      if (pendingFill.length) { fillQueued = true; ric(run); }
+    };
+    ric(run);
+  }
+
+  // One set of listeners per row instead of four per card. The card is found from the event target.
+  function wireRow(itemsEl, ctx) {
+    const cardOf = (t) => {
+      while (t && t !== itemsEl) { if (t.classList && t.classList.contains('card')) return t; t = t.parentNode; }
+      return null;
+    };
+    itemsEl.addEventListener('focusin', (e) => {
+      const card = cardOf(e.target);
+      if (!card) return;
+      const i = card._i;
+      if (ctx.countEl) ctx.countEl.textContent = (i + 1) + ' / ' + ctx.total; // where am I in this row
+      if (ctx.built - i <= MORE_AT && moreCards(itemsEl, ctx.built + FIRST_CARDS)) lazyImages((itemsEl.closest && itemsEl.closest('#rows')) || itemsEl);
+      if (ctx.handlers.focus) ctx.handlers.focus(ctx.items[i], ctx.rk);
+    });
+    itemsEl.addEventListener('focusout', (e) => { if (cardOf(e.target) && ctx.countEl) ctx.countEl.textContent = ctx.total; });
+    // Magic Remote pointer: hovering a card focuses it, so the hero and spotlight follow
+    itemsEl.addEventListener('mouseover', (e) => {
+      const card = cardOf(e.target);
+      if (!card || (e.relatedTarget && card.contains(e.relatedTarget))) return; // still on the same card
+      if (window.pointerAiming && !window.pointerAiming()) return; // remote movement scrolls tiles under a resting cursor
+      if (document.activeElement !== card) { try { card.focus({ preventScroll: true }); } catch (err) { card.focus(); } }
+    });
+    itemsEl.addEventListener('click', (e) => {
+      const card = cardOf(e.target);
+      if (card) ctx.handlers.pick(ctx.items[card._i], ctx.rk, ctx.all || ctx.items);
+    });
+    itemsEl.addEventListener('keydown', (e) => {
+      const card = cardOf(e.target);
+      if (!card) return;
+      const it = ctx.items[card._i];
+      if (e.keyCode === KEYS.ENTER) { e.preventDefault(); ctx.handlers.pick(it, ctx.rk, ctx.all || ctx.items); }
+      else if (e.keyCode === KEYS.YELLOW) {
+        e.preventDefault();
+        const r = ctx.handlers.fav ? ctx.handlers.fav(it, ctx.rk) : null;
+        const star = card.querySelector('.star');
+        if (star && (r === true || r === false)) { star.style.display = r ? 'block' : 'none'; if (card._label) card._label(r); }
+      }
+    });
+  }
+
+  // Redraw the favourite star and the progress bar of every card already on screen,
+  // without rebuilding the rows (after the player closes, for example).
+  function refreshCards(container, handlers) {
+    const cards = container.querySelectorAll('.card');
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i], it = card._item, rk = card._rk;
+      if (!it) continue;
+      const star = card.querySelector('.star');
+      if (star && handlers.isFav) star.style.display = handlers.isFav(it, rk) ? 'block' : 'none';
+      const pct = handlers.progress ? handlers.progress(it, rk) : 0;
+      let bar = card.querySelector('.prog');
+      if (pct > 0) {
+        if (!bar) {
+          bar = document.createElement('div');
+          bar.className = 'prog';
+          bar.appendChild(document.createElement('i'));
+          card.appendChild(bar);
+        }
+        bar.firstChild.style.width = Math.min(100, Math.round(pct * 100)) + '%';
+      } else if (bar) {
+        card.removeChild(bar);
+      }
+      if (card._label) card._label(!!star && star.style.display === 'block', pct);
+    }
   }
 
   // Pictures start loading only when their card is near the screen, and only a few at a time:
   // dozens of big pictures decoded at once starve the scrolling on the TV.
   // Runs after every render and on scroll (see app.js).
   const MAX_LOADS = 6;
-  const SLOT_MS = 15000;     // a picture that neither loads nor fails in this time gives its place back
+  const SLOT_MS = 6000;      // a picture that neither loads nor fails in this time gives its place back (a slow host held one for 12 s)
+  const HELPER_WAIT = 300;   // the first pictures wait this long at most for the TV helper (see API.imgReady)
+  let gate = 0;              // 0 = not asked yet, 1 = waiting for the helper, 2 = open
   let loading = 0;
   const waiting = [];        // pictures that are near the screen and wait for a free place
   let lazyQueued = false;
@@ -201,6 +350,15 @@ const UI = (() => {
   }
 
   function pumpImages() {
+    if (gate !== 2) {
+      if (gate === 0) {
+        gate = 1;
+        const open = () => { if (gate === 2) return; gate = 2; pumpImages(); };
+        if (window.API && API.imgReady) API.imgReady(HELPER_WAIT).then(open, open);
+        else open();
+      }
+      return;
+    }
     while (loading < MAX_LOADS && waiting.length) {
       const img = waiting.shift();
       img._queued = false;
@@ -268,7 +426,8 @@ const UI = (() => {
   }
 
   // the hero becomes a big search field
-  function showSearch(el) {
+  // recent (optional): earlier searches, shown as chips under the field; onRecent(q) runs one
+  function showSearch(el, recent, onRecent) {
     clearHero(el);
     const slide = document.createElement('div');
     slide.className = 'hero-slide';
@@ -305,6 +464,24 @@ const UI = (() => {
     p.dir = 'auto';
     box.appendChild(k);
     box.appendChild(form);
+    if (recent && recent.length) {
+      const wrap = document.createElement('div');
+      wrap.id = 'search-recent';
+      wrap.className = 'search-recent';
+      wrap.setAttribute('role', 'group');
+      wrap.setAttribute('aria-label', tr('Recent searches'));
+      recent.forEach(q => {
+        const b = document.createElement('button');
+        b.className = 'qchip';
+        b.type = 'button';
+        b.dir = 'auto';
+        b.textContent = q;
+        b.setAttribute('aria-label', tr('Recent searches') + ': ' + q);
+        b.addEventListener('click', () => { if (onRecent) onRecent(q); });
+        wrap.appendChild(b);
+      });
+      box.appendChild(wrap);
+    }
     box.appendChild(p);
     slide.appendChild(box);
     el.appendChild(slide);
@@ -328,8 +505,8 @@ const UI = (() => {
     slide.className = 'hero-slide' + (fade ? '' : ' instant');
     const src = safeUrl(item.icon || item.stream_icon || item.cover);
     if (src) {
-      // the background is blurred, so a small copy is enough
-      const bgSrc = window.API && API.imgUrl ? API.imgUrl(src, 185) : src;
+      // the same copy as the card (w=342): a separate small copy for the blurred background was a second download
+      const bgSrc = window.API && API.imgUrl ? API.imgUrl(src, 342) : src;
       const bg = document.createElement('div');
       bg.className = 'hero-bg';
       bg.style.backgroundImage = 'url(' + JSON.stringify(bgSrc) + ')';
@@ -392,6 +569,6 @@ const UI = (() => {
     if (window.Settings && Settings.syncFrost) Settings.syncFrost();
   }
 
-  return { showScreen, renderRows, lazyImages, setHero, enrichHero, showSearch, clearHero, setMessage, safeUrl, $, $$ };
+  return { showScreen, renderRows, refreshCards, fillAll, lazyImages, setHero, enrichHero, showSearch, clearHero, setMessage, safeUrl, $, $$ };
 })();
 window.UI = UI;

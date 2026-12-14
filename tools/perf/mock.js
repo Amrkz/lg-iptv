@@ -5,6 +5,9 @@ const PORT = +(process.env.PORT || 8099);
 const N = { live: +(process.env.LIVE || 10000), movies: +(process.env.MOVIES || 10000), series: +(process.env.SERIES || 3000) };
 const CATS = +(process.env.CATS || 60);
 const M3U_N = +(process.env.M3U || 20000);
+// LAT=1: answer like a real panel (categories ~400 ms, each shelf 200-1300 ms, measured on a real provider from the TV)
+const LAT = process.env.LAT === '1';
+const later = (ms, f) => (LAT ? setTimeout(f, ms) : f());
 const ROOT = path.resolve(__dirname, '../../lg-iptv');
 const WORDS = ['Alpha', 'Nile', 'Royal', 'Sky', 'Sport', 'News', 'Cinema', 'Kids', 'Gold', 'Prime', 'Action', 'Drama', 'Comedy', 'Planet', 'Star', 'Mega'];
 const AR = ['\u0627\u0644\u0646\u064A\u0644', '\u0627\u0644\u0631\u064A\u0627\u0636\u0629', '\u0623\u062E\u0628\u0627\u0631', '\u0633\u064A\u0646\u0645\u0627', '\u0623\u0637\u0641\u0627\u0644'];
@@ -44,8 +47,8 @@ http.createServer((req, res) => {
     const a = u.searchParams.get('action'), c = u.searchParams.get('category_id');
     const kind = /live/.test(a || '') ? 'live' : /vod/.test(a || '') ? 'movies' : /series/.test(a || '') ? 'series' : '';
     if (!a) return json({ user_info: { auth: 1, status: 'Active', exp_date: '0', allowed_output_formats: ['m3u8', 'ts'] }, server_info: {} });
-    if (/categories/.test(a)) return json(catList[kind]);
-    if (/_streams$|^get_series$/.test(a)) return json(c ? data[kind].filter(x => x.category_id === c) : data[kind]);
+    if (/categories/.test(a)) return later(400, () => json(catList[kind]));
+    if (/_streams$|^get_series$/.test(a)) return later(c ? 200 + ((+c * 37) % 11) * 110 : 1500, () => json(c ? data[kind].filter(x => x.category_id === c) : data[kind]));
     if (a === 'get_short_epg') return json({ epg_listings: [] });
     return json({});
   }

@@ -136,5 +136,18 @@ check('five wrong PINs lock the PIN pad for a while, even for the right PIN', fu
   assert.strictEqual(JSON.parse(store['iptv_pinfail']).n, 0, 'a right PIN clears the count');
 });
 
+check('saved adult titles are locked only while the adult lock is on', function () {
+  reset();
+  Settings.set('pin', '1234'); Settings.set('pinOn', true); Settings.set('lockAdult', true);
+  assert.strictEqual(Settings.entryLocked({ name: 'Some Film', adult: true }), true, 'a saved adult mark locks');
+  assert.strictEqual(Settings.entryLocked({ name: 'XXX Night' }), true, 'an adult-looking name locks an old entry');
+  assert.strictEqual(Settings.entryLocked({ name: 'Ep 1', _cont: { adult: true } }), true, 'a Continue Watching card keeps the mark');
+  assert.strictEqual(Settings.entryLocked({ name: 'Finding Nemo' }), false);
+  Settings.set('lockAdult', false);
+  assert.strictEqual(Settings.entryLocked({ name: 'Some Film', adult: true }), false, 'lock off: nothing is locked');
+  assert.strictEqual(Settings.isAdultName('Adults 18+'), true);
+  assert.strictEqual(Settings.isAdultName(''), false);
+});
+
 if (failed) { console.error(failed + ' failed'); process.exit(1); }
 console.log('settings tests passed');

@@ -115,7 +115,7 @@ const Player = (() => {
   const BUSY_RETRY_MS = 8000, BUSY_RETRY_MAX = 3, NOT_READY_MAX = 5;
   const STALL_MS = 15000;          // a started stream that does not move this long is reopened
   const RECONNECT_MAX = 3;
-  const ZAP_DELAY = 450;           // channel keys wait this long before opening the stream
+  const ZAP_DELAY = 250;           // channel keys wait this long before opening the stream (was 450; fast presses still open only the last channel)
   const NUMBER_DELAY = 1500;
   const UP_COUNT_MS = 10000;       // Up Next countdown
   const STILL_AFTER = 3;           // episodes that start by themselves before "Are you still watching?"
@@ -154,6 +154,7 @@ const Player = (() => {
   let finishedHandled = false, resumedFrom = 0;
 
   let zapIdx = -1, zapTimer = null, prevItem = null;
+  let quickDrawer = false; // the channel list was opened straight from the picture (OK / Left), not from the controls
   let numBuf = '', numTimer = null, bannerTimer = null, bannerKey = '';
   let epg = [], epgLoadedAt = 0;
   let savedLive = null;                            // live channel to return to from a replay
@@ -282,6 +283,7 @@ const Player = (() => {
   function refreshFav() {
     const on = !!(info && info.fav && API.isFav(info.fav.key));
     B.fav.classList.toggle('on', on);
+    B.fav.setAttribute('aria-pressed', on ? 'true' : 'false');
     B.fav.querySelector('.plabel').textContent = on ? tr('Favorited') : tr('Favorite');
     B.fav.classList.toggle('hidden', !(info && info.fav));
     if (B.dl) {
@@ -446,7 +448,9 @@ const Player = (() => {
 
   // ---------- continue watching ----------
   function seriesMeta(i) {
-    return i && i.series ? { sid: i.series.sid, sname: i.series.name, sn: i.series.season, epn: i.series.ep, scover: i.series.cover || '' } : {};
+    const m = i && i.series ? { sid: i.series.sid, sname: i.series.name, sn: i.series.season, epn: i.series.ep, scover: i.series.cover || '' } : {};
+    if (i && i.adult) m.adult = true; // Continue Watching keeps the adult mark, so the lock still covers it
+    return m;
   }
 
   // an episode is done: it leaves Continue Watching and the next episode takes its place
@@ -778,7 +782,7 @@ const Player = (() => {
   function fail() {
     const original = curSource || (info && info.url) || startUrl;
     if (engine === 'js' && !triedNative) { start(original, 'native'); return; }
-    if (engine === 'native' && !triedJs && window.Hls && window.MediaSource) { start(original, 'js'); return; }
+    if (engine === 'native' && !triedJs && hlsUsable()) { start(original, 'js'); return; }
     if (alts.length) { // try the next format or link once
       const a = alts.shift();
       triedJs = false; triedNative = false; engine = '';
@@ -1048,6 +1052,23 @@ const Player = (() => {
     back();
   }
 
+  // hls.js is only the fallback player (the TV's own player goes first), so it is not in index.html:
+  // parsing it there held the first paint back by ~285 ms on the TV. It is loaded the first time it is needed.
+  let hlsLoad = null, hlsFailed = false;
+  function loadHls() {
+    if (window.Hls) return Promise.resolve(true);
+    if (hlsLoad) return hlsLoad;
+    hlsLoad = new Promise(resolve => {
+      const s = document.createElement('script');
+      s.src = 'lib/hls.min.js';
+      s.onload = () => { hlsLoad = null; resolve(!!window.Hls); };
+      s.onerror = () => { hlsLoad = null; hlsFailed = true; resolve(false); };
+      (document.head || document.documentElement).appendChild(s);
+    });
+    return hlsLoad;
+  }
+  function hlsUsable() { return !!window.MediaSource && (!!window.Hls || !hlsFailed); }
+
   function start(url, mode) {
     const token = ++playToken;
     curSource = url;
@@ -1063,7 +1084,14 @@ const Player = (() => {
     if (!mode) mode = 'native';
     const lan = mode !== 'js';
     if (useExo()) { startExo(url); return; } // Android app: native player, provider address as is
-    const run = (playUrl) => { if (token === playToken) startNow(playUrl, mode); };
+    const run = (playUrl) => {
+      if (token !== playToken) return;
+      if (mode === 'js' && !window.Hls && window.MediaSource && /\.m3u8(\?|$)/i.test(playUrl || '')) {
+        loadHls().then(() => { if (token === playToken) startNow(playUrl, mode); }); // no hls.js: startNow uses the TV player
+        return;
+      }
+      startNow(playUrl, mode);
+    };
     if (window.API && API.proxyUrl) API.proxyUrl(url, lan).then(run, () => run(url));
     else run(url);
   }
@@ -1177,7 +1205,7 @@ const Player = (() => {
     applyPicture();
     loadIntro();
     if (ctx.onPlay) { try { ctx.onPlay(item); } catch (e) {} }
-    if (isLive()) loadEpg();
+    if (isLive()) { saveLastLive(item); loadEpg(); }
     start(info.url);
   }
 
@@ -1186,6 +1214,10 @@ const Player = (() => {
     saveProgress();
     ctx = newCtx;
     savedLive = null; prevItem = null; zapIdx = -1; autoChain = 0; lastAdvance = 0;
+    if (isLive()) { // Green (last channel) also works right after a launch: the channel watched last time
+      const last = loadLastLive();
+      if (last && !sameChannel(last, ctx.items[ctx.index])) prevItem = last;
+    }
     hideStill();
     UI.showScreen('player');
     startCurrent();
@@ -1321,13 +1353,41 @@ const Player = (() => {
     }
   }
 
+  // The last live channel is kept per account (never the password), so Green finds it after a restart.
+  function lastLiveAccount() {
+    const c = window.API && API.getConfig ? API.getConfig() : null;
+    return c ? String(c.type === 'm3u' ? (c.url || '') : (c.server || '') + '|' + (c.user || '')) : '';
+  }
+  function saveLastLive(it) {
+    if (!it) return;
+    try { API.pref('lastLive', { acct: lastLiveAccount(), item: { stream_id: it.stream_id, url: it.url, name: it.name, num: it.num } }); } catch (e) {}
+  }
+  function loadLastLive() {
+    try {
+      const v = API.pref('lastLive');
+      return v && v.item && v.acct === lastLiveAccount() ? v.item : null;
+    } catch (e) { return null; }
+  }
+
   function lastChannel() {
     if (!isLive() || !prevItem) { toast(tr('No previous channel')); return; }
     cancelNumber();
     let i = -1;
     ctx.items.forEach((it, k) => { if (sameChannel(it, prevItem)) i = k; });
-    if (i < 0) { toast(tr('No previous channel')); return; }
-    playIndex(i);
+    if (i >= 0) { playIndex(i); return; }
+    // not in this list (another category, or last session's channel): look in all channels
+    const want = prevItem;
+    API.getAll('live').then(all => {
+      if (!isLive() || prevItem !== want) return;
+      let j = -1;
+      all.forEach((it, k) => { if (sameChannel(it, want)) j = k; });
+      if (j < 0) { toast(tr('No previous channel')); return; }
+      const cur = ctx.items[ctx.index];
+      ctx.items = all;
+      ctx.index = Math.max(0, all.findIndex(it => sameChannel(it, cur)));
+      applyMode();
+      playIndex(j);
+    }).catch(() => toast(tr('No previous channel')));
   }
 
   function typeDigit(d) {
@@ -1618,6 +1678,7 @@ const Player = (() => {
   function dItem(o) {
     const b = document.createElement('button');
     b.className = 'd-item' + (o.now ? ' now' : '');
+    if (o.now) b.setAttribute('aria-current', 'true');
     if (o.thumb !== undefined) {
       const t = document.createElement('div');
       t.className = 'd-thumb';
@@ -1676,11 +1737,14 @@ const Player = (() => {
   const pctFor = (url) => { const p = API.getProgress(url); return p && p.d ? p.t / p.d : 0; };
 
   function openDrawer(builder, opener) {
+    quickDrawer = false;
     drawerOpener = opener;
     clearTimeout(hideTimer);
     hidePauseCard();
     drawerBody.innerHTML = '';
     const focusEl = builder();
+    const dt = drawerBody.querySelector('.d-title'); // the panel is named by its heading (Channels, Episodes, …)
+    drawerEl.setAttribute('aria-label', dt ? dt.textContent : '');
     drawerEl.classList.remove('hide');
     if (focusEl) focusEl.focus();
   }
@@ -1688,7 +1752,23 @@ const Player = (() => {
   function closeDrawer(silent) {
     if (!drawerOpen()) return;
     drawerEl.classList.add('hide');
+    const quick = quickDrawer;
+    quickDrawer = false;
+    if (quick) { // opened from the picture: Back goes back to the clean picture, not to the controls
+      const a = document.activeElement;
+      if (a && drawerEl.contains(a)) a.blur();
+      return;
+    }
     if (!silent) showOverlay(drawerOpener && drawerOpener.offsetParent !== null ? drawerOpener : B.play);
+  }
+
+  // OK or Left on a live picture with the controls hidden: the channel list, in one press
+  function openQuickChannels() {
+    if (!isLive() || !ctx || ctx.items.length < 2) return false;
+    hideBanner();
+    openDrawer(buildChannels, B.chans);
+    quickDrawer = true;
+    return true;
   }
 
   function buildEpisodes() {
@@ -1938,6 +2018,7 @@ const Player = (() => {
     const a = document.activeElement;
     if (a === upNextBtn || a === upCreditsBtn || a === skipBtn) { a.click(); return; }
     if (!overlayVisible()) {
+      if (openQuickChannels()) return; // live: OK opens the channel list, like a TV box
       showOverlay(B.play); // first OK opens the controls; it does not pause
       return;
     }
@@ -1983,6 +2064,7 @@ const Player = (() => {
       // the Up Next card has two buttons side by side
       if (upShown && horiz && (a === upNextBtn || a === upCreditsBtn)) { (a === upNextBtn ? upCreditsBtn : upNextBtn).focus(); return; }
       if (horiz && !isLive()) { showOverlay(seekbar); scrubStep(sign); return; } // like Netflix: arrows scrub
+      if (dir === 'LEFT' && openQuickChannels()) return; // live: Left opens the channel list
       if (!horiz && isLive() && ctx.items.length > 1) { zap(dir === 'UP' ? 1 : -1); return; } // like a TV box: up / down change channel
       showOverlay(B.play);
       return;
@@ -2190,17 +2272,40 @@ const Player = (() => {
   playerEl.addEventListener('pointerup', endDrag);
   playerEl.addEventListener('pointercancel', () => { drag = false; armHide(); });
 
-  // Magic Remote pointer: moving it wakes the controls
-  let lastMove = 0;
-  playerEl.addEventListener('mousemove', () => {
+  // Magic Remote pointer: moving it wakes the controls. The remote is gyro-driven and sends tiny moves
+  // while it rests in a hand, so only a real move (JITTER_PX from the last accepted point) counts.
+  const JITTER_PX = 8;
+  let lastMove = 0, moveX = -1, moveY = -1;
+  playerEl.addEventListener('mousemove', (e) => {
     const now = Date.now();
     if (now - lastMove < 150) return;
+    if (moveX >= 0 && Math.abs(e.clientX - moveX) < JITTER_PX && Math.abs(e.clientY - moveY) < JITTER_PX) return;
+    moveX = e.clientX; moveY = e.clientY;
     lastMove = now;
     idle();
     if (stillOpen || sleepWarnShown) return;
     if (pauseCardShown) { hidePauseCard(); showOverlay(); return; }
     if (!overlayVisible()) showOverlay(); else armHide();
   });
+
+  // Magic Remote wheel: live changes channel (away from you = channel up), a film or episode skips 10 s.
+  // An open drawer keeps the wheel for scrolling its list. One step per notch, however fast it spins.
+  let wheelAt = 0, wheelSum = 0;
+  playerEl.addEventListener('wheel', (e) => {
+    if (hidden() || !ctx || drawerOpen() || stillOpen || sleepWarnShown) return;
+    e.preventDefault();
+    idle();
+    const now = Date.now();
+    if (now - wheelAt < 250) { wheelSum = 0; return; } // the rest of a fast spin
+    wheelSum += e.deltaY; // small trackpad-like deltas add up to one notch
+    if (Math.abs(wheelSum) < 40) return;
+    const sign = wheelSum < 0 ? 1 : -1;
+    wheelSum = 0;
+    wheelAt = now;
+    if (isLive()) { if (ctx.items.length > 1) zap(sign); return; }
+    if (isCatchup()) return;
+    showOverlay(seekbar); scrubStep(sign); commitScrub();
+  }, { passive: false });
 
   video.addEventListener('play', () => { updatePlayIcon(); armHide(); hidePauseCard(); pausedAt = 0; });
   video.addEventListener('pause', () => {

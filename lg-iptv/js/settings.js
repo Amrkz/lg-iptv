@@ -21,7 +21,8 @@ const Settings = (() => {
     accent: 'red',
     theme: 'default',
     showClock: true,
-    hideEmptyCats: false
+    hideEmptyCats: false,
+    bigText: false
   };
 
   const THEMES = [
@@ -196,6 +197,10 @@ const Settings = (() => {
       const el = document.getElementById('clock');
       if (el) el.classList.toggle('hidden', !val);
     }
+    if (key === 'bigText') { // Large text & high contrast
+      const cl = document.documentElement.classList;
+      if (val) cl.add('big-text'); else cl.remove('big-text');
+    }
     if (key === 'aspect') API.pref('aspect', val);
     if (key === 'audioLang') API.pref('audioLang', val || '');
     if (key === 'subLang') API.pref('subLang', val || '');
@@ -336,7 +341,7 @@ const Settings = (() => {
 
   function clearCache() {
     try {
-      ['prog', 'watched_movies', 'watched_series', 'recent', 'intro', 'pref_searchQ'].forEach(k => localStorage.removeItem('iptv_' + k));
+      ['prog', 'watched_movies', 'watched_series', 'recent', 'intro', 'pref_searchQ', 'pref_searchHist'].forEach(k => localStorage.removeItem('iptv_' + k));
     } catch (e) {}
   }
 
@@ -392,11 +397,20 @@ const Settings = (() => {
   // Names a viewer would call adult. A word boundary (\b) cannot sit after "+", so "18+" never matched before.
   const ADULT_EN = /(^|[^a-z0-9])(adults?(?!\s+swim)|xxx|porn\w*|nsfw|erotic\w*|hentai|playboy|18\s*\+|\+\s*18|18\s*plus)(?![a-z0-9])/i;
   const ADULT_AR = /(\u0627\u0628\u0627\u062d\u064a|\u0625\u0628\u0627\u062d\u064a|\u0644\u0644\u0643\u0628\u0627\u0631)/;
-  function catLocked(name) {
-    if (!get('pinOn')) return false;
-    if (!get('lockAdult')) return false;
+  function isAdultName(name) {
     const n = String(name || '');
-    return ADULT_EN.test(n) || ADULT_AR.test(n);
+    return !!n && (ADULT_EN.test(n) || ADULT_AR.test(n));
+  }
+  function adultLockOn() { return !!get('pinOn') && !!get('lockAdult'); }
+  function catLocked(name) {
+    return adultLockOn() && isAdultName(name);
+  }
+  // A saved title (favourite, Recent, Continue Watching, Recently Watched): locked when it was saved from an
+  // adult category (adult: true), or its own name looks adult. Older entries have no mark, so the name decides.
+  function entryLocked(e) {
+    if (!e || !adultLockOn()) return false;
+    const c = e._cont || {};
+    return e.adult === true || c.adult === true || isAdultName(e.name) || isAdultName(e.sname) || isAdultName(e.seriesName) || isAdultName(c.sname);
   }
 
   function hlsBufferOpts(isLive) {
@@ -478,7 +492,8 @@ const Settings = (() => {
       item(tr('Language'), (window.I18n && I18n.lang === 'ar') ? 'العربية' : 'English', 'language'),
       item(tr('Accent colour'), tr(String(get('accent'))), 'accent'),
       item(tr('Clock'), onOff(get('showClock')), 'clock'),
-      item(tr('Hide empty categories'), onOff(get('hideEmptyCats')), 'hide-empty')
+      item(tr('Hide empty categories'), onOff(get('hideEmptyCats')), 'hide-empty'),
+      item(tr('Large text & high contrast'), onOff(get('bigText')), 'big-text')
     ];
     cats.push({ category_id: 'appear', category_name: tr('Appearance'), kind: 'settings', limit: 10 });
 
@@ -493,13 +508,24 @@ const Settings = (() => {
     cats.push({ category_id: 'storage', category_name: tr('Downloads & storage'), kind: 'settings', limit: 10 });
 
     // 8. Remote help
+    // the card's second line is cut short on a TV card, so the hero above shows the whole sentence on focus
+    const help = (name, sub) => item(name, sub, 'noop', { plot: sub });
     map.remote = [
-      item(tr('Arrow keys'), tr('Move between rows and cards'), 'noop'),
-      item(tr('OK'), tr('Open or play'), 'noop'),
-      item(tr('Back'), tr('Go up one level'), 'noop'),
-      item(tr('Red / Green / Yellow / Blue'), tr('Search · Favorites · Favorite · Next section'), 'noop')
+      help(tr('Arrow keys'), tr('Move between rows and cards')),
+      help(tr('OK'), tr('Open or play')),
+      help(tr('Back'), tr('Go up one level')),
+      help(tr('Red / Green / Yellow / Blue'), tr('Search · Favorites · Add the focused card to favorites · Next section')),
+      help(tr('Live TV: Up / Down or CH+ / CH−'), tr('Next or previous channel')),
+      help(tr('Live TV: number keys'), tr('Type a channel number; it opens after a moment, or press OK')),
+      help(tr('Live TV: OK or Left'), tr('Open the channel list')),
+      help(tr('Home: Play key'), tr('Jump back to the last live channel')),
+      help(tr('Info'), tr('Show or hide what is on now and next')),
+      help(tr('Guide'), tr('Replay guide, on channels with catch-up')),
+      help(tr('Play / Pause · ◀◀ / ▶▶'), tr('Pause, or jump 10 s. On live TV ◀◀ starts the programme over')),
+      help(tr('While watching: Red / Green / Yellow / Blue'), tr('Audio & subtitles · Last channel · Favorite · Picture size')),
+      help(tr('Magic Remote pointer'), tr('Point and click; moving it shows the player controls'))
     ];
-    cats.push({ category_id: 'remote', category_name: tr('Remote & keys'), kind: 'settings', limit: 10 });
+    cats.push({ category_id: 'remote', category_name: tr('Remote & keys'), kind: 'settings', limit: 20 });
 
     // 9. Backup / reset / about
     map.backup = [
@@ -538,7 +564,7 @@ const Settings = (() => {
     VERSION, DEF, THEMES, get, set, all, applyAll, build, cycle, toggle,
     exportBackup, importBackup, resetAll, clearCache,
     getProfiles, saveProfiles, rememberProfile, currentProfileId, setCurrentProfileId,
-    pinOk, pinGuarded, pinLockLeft, catLocked, hlsBufferOpts,
+    pinOk, pinGuarded, pinLockLeft, catLocked, isAdultName, entryLocked, hlsBufferOpts,
     themeMeta, themeLabel, applyTheme, syncFrost, cycleTheme
   };
 })();
