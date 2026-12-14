@@ -590,7 +590,10 @@ const App = (() => {
       clearTimeout(heroTimer);
       heroTimer = setTimeout(() => { UI.setHero(hero(), item, kind); enrich(item, kind); }, 380); // rebuild only once the cursor has rested
     },
-    pick: (item, kind, list) => pick(item, kind, list),
+    pick: (item, kind, list) => {
+      if (view === 'search') searchReturn = { name: item.name || item.title || '', kind: kind }; // Back from what opens comes back to this card
+      pick(item, kind, list);
+    },
     fav: (item, kind) => {
       const f = favOf(item, kind);
       if (!f) {
@@ -1495,14 +1498,26 @@ const App = (() => {
     if (themeOpen) { closeThemePicker(false); return true; }
     if (confirmOpen) { closeConfirm(); return true; }
     if (pickerOpen) { closePicker(); return true; }
-    if ((view === 'episodes' || view === 'category') && currentKind === 'search') { showSearch(); return true; } // back to the results
+    if ((view === 'episodes' || view === 'category') && currentKind === 'search') { // back to the results, on the card that was opened
+      showSearch(searchReturn || { name: openedName });
+      searchReturn = null;
+      return true;
+    }
     if (view === 'episodes' || view === 'category') { // back to the section it came from, on the card that was opened
       const from = openedName;
       const p = openSection(currentKind, false);
       if (p && p.then) p.then(() => refocusCard(from));
       return true;
     }
-    if (currentKind !== 'movies') { loadCategory('movies').then(() => refocusCard('')); return true; } // Movies is home
+    // the section the app opened on is home: Back from any other section goes there, Back at home asks to exit
+    if (currentKind !== homeSection) {
+      openSection(homeSection, true).then(() => {
+        const a = document.activeElement; // on the menu: the cursor goes to the tab that is now open
+        if (a && a.classList && a.classList.contains('navbtn')) { const nb = UI.$('.navbtn.active'); if (nb) nb.focus(); }
+        refocusCard('');
+      });
+      return true;
+    }
     return false;
   }
 
@@ -1510,7 +1525,10 @@ const App = (() => {
   let searchTimer = null, searchSeq = 0;
   const SEARCH_HINT = tr('Type at least two letters to search channels, movies and series.');
 
-  function showSearch() {
+  // back (optional): { name } or { kind } — after the results are back, put the cursor on that card
+  // (or the first card of that section) instead of the search field
+  let searchReturn = null;
+  function showSearch(back) {
     loadId++;
     currentKind = 'search';
     view = 'search';
@@ -1540,7 +1558,7 @@ const App = (() => {
     input.addEventListener('change', () => { if (input.value.trim() !== lastRun) { lastRun = input.value.trim(); runSearch(input.value, false); } });
     input.addEventListener('search', () => { if (input.value.trim() !== lastRun) go(); }); // the clear (x) / Search key of type=search
     input.focus();
-    if (lastQuery) runSearch(lastQuery, false);
+    if (lastQuery) runSearch(lastQuery, false, back);
   }
 
   let lastQuery = '';
@@ -1550,7 +1568,7 @@ const App = (() => {
 
   // One query searches all three at once. Each kind gets its own section that fills in when its
   // list arrives (Live is usually first), so a slow series list never holds up the channels.
-  function runSearch(q, focusFirst) {
+  function runSearch(q, focusFirst, back) {
     q = (q || '').trim();
     lastQuery = q;
     try { API.pref('searchQ', q); } catch (e) {}
@@ -1583,7 +1601,8 @@ const App = (() => {
     });
     const done = () => {
       if (--pending > 0) return;
-      if (!found) UI.setMessage(rows(), tr('No results for "{q}".', { q }));
+      if (!found) { UI.setMessage(rows(), tr('No results for "{q}".', { q })); return; }
+      if (back && (back.name || back.kind)) refocusResult(back);
     };
     SEARCH_KINDS.forEach(pair => {
       const kind = pair[0], s = secs[kind];
@@ -1627,11 +1646,28 @@ const App = (() => {
     });
   }
 
+  // Back from a result: the card that was opened, else the first card of the section the grid came from.
+  // Only if the viewer has not moved on from the search field meanwhile.
+  function refocusResult(back) {
+    if (view !== 'search') return;
+    const a = document.activeElement;
+    if (a && a.classList && a.classList.contains('card')) return;
+    let target = null;
+    if (back.name) {
+      target = Array.from(rows().querySelectorAll('.card')).filter(c => { const t = c.querySelector('.title span'); return t && t.textContent === back.name; })[0] || null;
+    }
+    if (!target && back.kind) target = rows().querySelector('.search-sec[data-kind="' + back.kind + '"] .card');
+    if (target) place(target);
+  }
+
   // every match of one kind, as a grid (the section title opens it)
   const lastResults = {};
   function showSearchGrid(kind) {
     const list = lastResults[kind];
     if (!list || !list.length) return;
+    const a = document.activeElement;
+    const t = a && a.classList && a.classList.contains('card') ? a.querySelector('.title span') : null;
+    searchReturn = { name: t ? t.textContent : '', kind: kind };
     loadId++;
     view = 'category';
     const label = SEARCH_KINDS.filter(p => p[0] === kind)[0][1];
@@ -1647,6 +1683,7 @@ const App = (() => {
   // it opens on the first tab of the menu instead.
   const SECTIONS = ['live', 'movies', 'series', 'recent', 'dl', 'fav', 'settings'];
   const DEFAULT_SECTION = 'movies'; // first run, nothing remembered yet
+  let homeSection = DEFAULT_SECTION; // the section this session opened on: Back returns there
 
   const firstSection = () => {
     const b = UI.$('.navbtn[data-cat]:not([data-cat="search"])'); // Search sits first in the menu but is not a section to land on
@@ -1674,10 +1711,12 @@ const App = (() => {
   function landing() {
     const kind = startSection();
     const first = firstSection();
+    homeSection = kind;
     const p = openSection(kind, false);
     const id = loadId; // the open above bumped it; a later key press bumps it again
     return p.then(() => {
       if (id !== loadId || kind === first || !sectionEmpty()) return;
+      homeSection = first;
       return openSection(first, false); // empty: go to the top of the menu
     });
   }
