@@ -135,19 +135,39 @@ const App = (() => {
   }
 
   // Continue Watching: reopen the whole series so Next episode, Episodes and autoplay work
+  // The episode list is fetched first: the viewer sees "Opening…", a second OK while it loads does nothing,
+  // and moving to another screen meanwhile cancels it. A slow or failed list plays the saved episode and says so.
+  const CONTINUE_WAIT_MS = 8000;
+  let continuing = null;
   function openContinue(entry) {
     const cover = entry.scover || entry.icon || '';
     const plain = () => pick({ name: entry.sname || entry.name, icon: cover, url: entry.url }, 'series');
     if (entry.sid == null || entry.sid === '') { plain(); return; } // old row with no series id: play the saved episode
+    if (continuing) return;
     const series = { series_id: entry.sid, name: entry.sname || entry.name, cover: cover };
-    API.getSeriesInfo(entry.sid).then(info => {
+    const mine = continuing = {};
+    const startedOn = loadId;
+    const card = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('card') ? document.activeElement : null;
+    if (card) card.classList.add('opening');
+    toastHome(tr('Opening {name}…', { name: series.name || '' }));
+    const done = () => { if (continuing === mine) continuing = null; if (card) card.classList.remove('opening'); };
+    const stillHere = () => continuing === mine && loadId === startedOn && homeVisible() && UI.$('#player').classList.contains('hidden');
+    const slow = new Promise((resolve, reject) => setTimeout(() => reject(new Error('slow')), CONTINUE_WAIT_MS));
+    Promise.race([API.getSeriesInfo(entry.sid), slow]).then(info => {
+      if (!stillHere()) { done(); return; }
+      done();
       const built = episodesFromInfo(series, info);
       let idx = -1;
       built.flat.forEach((o, i) => { if (o.url === entry.url) idx = i; });
-      if (idx < 0) { plain(); return; }
+      if (idx < 0) { toastHome(tr('The episode list has changed. Playing the saved episode.')); plain(); return; }
       currentEpisodes = built.flat;
       Player.play(seriesCtx(built.flat, idx));
-    }).catch(plain);
+    }).catch(() => {
+      if (!stillHere()) { done(); return; }
+      done();
+      toastHome(tr('The episode list did not load. Playing the saved episode.'));
+      plain();
+    });
   }
 
   // ---------- watched history ----------
@@ -467,13 +487,23 @@ const App = (() => {
     run(0, false);
   }
 
+  // A short message. The player's toast sits inside the player screen, which is hidden on the home screen,
+  // so home gets its own pill.
+  let homeToastT = null;
   function toastHome(text) {
-    if (window.Player && Player.toast) { Player.toast(text, 1800); return; }
-    const el = UI.$('#toast');
-    if (!el) return;
+    if (window.Player && Player.toast && !UI.$('#player').classList.contains('hidden')) { Player.toast(text, 1800); return; }
+    let el = document.getElementById('home-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'home-toast';
+      el.className = 'toast home-toast hidden';
+      el.setAttribute('role', 'status');
+      UI.$('#home').appendChild(el);
+    }
     el.textContent = text;
     el.classList.remove('hidden');
-    setTimeout(() => el.classList.add('hidden'), 1800);
+    clearTimeout(homeToastT);
+    homeToastT = setTimeout(() => el.classList.add('hidden'), 2200);
   }
 
   // ---------- hero extras: TV guide for channels, details for movies ----------
