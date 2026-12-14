@@ -341,7 +341,7 @@ const Settings = (() => {
 
   function clearCache() {
     try {
-      ['prog', 'watched_movies', 'watched_series', 'recent', 'intro', 'pref_searchQ'].forEach(k => localStorage.removeItem('iptv_' + k));
+      ['prog', 'watched_movies', 'watched_series', 'recent', 'intro', 'pref_searchQ', 'pref_searchHist'].forEach(k => localStorage.removeItem('iptv_' + k));
     } catch (e) {}
   }
 

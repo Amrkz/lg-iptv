@@ -572,6 +572,10 @@ html[dir="rtl"] .row h3.head-link::after { content: '\2039'; }
 .navbtn.searchnav .search-ico { width: 30px; height: 30px; margin-inline-end: 10px; fill: currentColor; flex: none; }
 .navbtn.searchnav:focus { border-color: #fff; }
 .search-form { margin: 0; padding: 0; }
+/* recent searches: one line of chips under the field (margins, not flex gap: Chromium 79) */
+.search-recent { margin-top: 18px; white-space: nowrap; overflow: hidden; max-width: 900px; }
+.qchip { display: inline-block; vertical-align: top; max-width: 320px; margin: 4px 14px 4px 0; padding: 10px 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 2px solid rgba(255, 255, 255, 0.35); border-radius: 30px; background: rgba(0, 0, 0, 0.5); color: #fff; font-size: 26px; font-weight: 700; cursor: pointer; }
+.qchip:focus { outline: none; background: #fff; color: #000; border-color: #fff; box-shadow: var(--ring); }
 .search-input { -webkit-appearance: none; appearance: none; box-sizing: border-box; }
 .search-input::-webkit-search-decoration, .search-input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
 /* cards that sit over the controls stay above them */

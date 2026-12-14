@@ -329,7 +329,8 @@ const UI = (() => {
   }
 
   // the hero becomes a big search field
-  function showSearch(el) {
+  // recent (optional): earlier searches, shown as chips under the field; onRecent(q) runs one
+  function showSearch(el, recent, onRecent) {
     clearHero(el);
     const slide = document.createElement('div');
     slide.className = 'hero-slide';
@@ -366,6 +367,24 @@ const UI = (() => {
     p.dir = 'auto';
     box.appendChild(k);
     box.appendChild(form);
+    if (recent && recent.length) {
+      const wrap = document.createElement('div');
+      wrap.id = 'search-recent';
+      wrap.className = 'search-recent';
+      wrap.setAttribute('role', 'group');
+      wrap.setAttribute('aria-label', tr('Recent searches'));
+      recent.forEach(q => {
+        const b = document.createElement('button');
+        b.className = 'qchip';
+        b.type = 'button';
+        b.dir = 'auto';
+        b.textContent = q;
+        b.setAttribute('aria-label', tr('Recent searches') + ': ' + q);
+        b.addEventListener('click', () => { if (onRecent) onRecent(q); });
+        wrap.appendChild(b);
+      });
+      box.appendChild(wrap);
+    }
     box.appendChild(p);
     slide.appendChild(box);
     el.appendChild(slide);
