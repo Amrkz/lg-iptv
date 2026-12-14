@@ -12,6 +12,8 @@ var MAX_FETCHES = 5;                // downloads at the same time, so streams ke
 var FAIL_MS = 60000;                // a picture that failed is not asked for again for a minute
 var IDLE_MS = 20000;                // a download that goes quiet this long is dropped
 var TOUCH_MS = 3600000;             // "recently used" is refreshed at most once an hour per picture
+var MAX_QUEUE = 400;                // pictures waiting for a slot; a fast scroll through a huge grid asks for thousands
+var MAX_MEMO = 3000;                // failure / "recently used" notes kept in memory
 var SIZES = { 92: 1, 154: 1, 185: 1, 342: 1, 500: 1 }; // the widths TMDB serves
 var TYPES = { jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp' };
 
@@ -112,9 +114,19 @@ function create(opts) {
     });
   }
 
+  // the two notes below only help for a while; a long session must not keep them all
+  function trim(map, ttl) {
+    var keys = Object.keys(map);
+    if (keys.length < MAX_MEMO) return;
+    var now = Date.now();
+    keys.forEach(function (k) { if (now - map[k] > ttl) delete map[k]; });
+    if (Object.keys(map).length >= MAX_MEMO) { Object.keys(map).forEach(function (k) { delete map[k]; }); }
+  }
+
   function touch(key, ext) {
     var now = Date.now();
     if (touched[key] && now - touched[key] < TOUCH_MS) return;
+    trim(touched, TOUCH_MS);
     touched[key] = now;
     var d = new Date(now);
     fs.utimes(fileOf(key, ext), d, d, function () {});
@@ -189,15 +201,24 @@ function create(opts) {
     });
   }
 
+  // true when every viewer waiting for this picture has already gone (the row scrolled away)
+  function abandoned(key) {
+    var ws = inflight[key] || [];
+    for (var i = 0; i < ws.length; i++) if (!ws[i].res.destroyed && !ws[i].gone) return false;
+    return true;
+  }
+
   function pump() {
     while (running < MAX_FETCHES && queue.length) {
+      var next = queue.shift();
+      if (abandoned(next.key)) { delete inflight[next.key]; continue; } // nobody is waiting: do not fetch it
       (function (job) {
         running++;
         download(job.url, job.key, function (err, ext) {
           running--;
           var waiters = inflight[job.key] || [];
           delete inflight[job.key];
-          if (err) failed[job.key] = Date.now();
+          if (err) { trim(failed, FAIL_MS); failed[job.key] = Date.now(); }
           waiters.forEach(function (w) {
             if (err || !ext) { w.res.writeHead(502, { 'Content-Type': 'text/plain' }); w.res.end('picture not available'); return; }
             send(w.req, w.res, job.key, ext, function () {
@@ -207,7 +228,7 @@ function create(opts) {
           });
           pump();
         });
-      })(queue.shift());
+      })(next);
     }
   }
 
@@ -219,9 +240,17 @@ function create(opts) {
     var ext = index[key];
     var again = function () {
       if (failed[key] && Date.now() - failed[key] < FAIL_MS) { res.writeHead(502, { 'Content-Type': 'text/plain' }); res.end('picture not available'); return; }
-      if (inflight[key]) { inflight[key].push({ req: req, res: res }); return; }
-      inflight[key] = [{ req: req, res: res }];
+      var waiter = { req: req, res: res, gone: false };
+      res.on('close', function () { waiter.gone = true; });
+      if (inflight[key]) { inflight[key].push(waiter); return; }
+      inflight[key] = [waiter];
       queue.push({ url: url, key: key });
+      // the newest requests are the ones on screen: when the line is too long the oldest give up
+      while (queue.length > MAX_QUEUE) {
+        var old = queue.shift();
+        (inflight[old.key] || []).forEach(function (w) { try { w.res.writeHead(503, { 'Content-Type': 'text/plain' }); w.res.end('busy'); } catch (e) { /* closed */ } });
+        delete inflight[old.key];
+      }
       pump();
     };
     if (ext) {

@@ -5,6 +5,7 @@ var dns = require('dns');
 var URL = require('url').URL;
 
 var DNS_TTL = 60000;
+var DNS_MAX = 500; // names remembered at once; a long session through many hosts must not grow without end
 var DNS_FAIL_TTL = 2000;
 var dnsCache = {};
 var lookupImpl = null;
@@ -141,6 +142,12 @@ function ipv6Info(host) {
     return { address: dotted(ip4 >>> 0), family: 4, blocked: ipv4Blocked(ip4 >>> 0) };
   }
   var blocked = false;
+  // ::a.b.c.d (the old IPv4-compatible form) and ::/96 as a whole
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) blocked = true;
+  // addresses that carry an IPv4 address inside: NAT64 (64:ff9b::/96) and 6to4 (2002::/16)
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0 && ipv4Blocked(((g[6] * 65536) + g[7]) >>> 0)) blocked = true;
+  if (g[0] === 0x2002 && ipv4Blocked(((g[1] * 65536) + g[2]) >>> 0)) blocked = true;
+  if ((g[0] & 0xffc0) === 0xfec0) blocked = true; // old site-local fec0::/10
   var allZero = true;
   var i;
   for (i = 0; i < 8; i++) if (g[i] !== 0) allZero = false;
@@ -221,6 +228,7 @@ function lookupAll(host, cb) {
   }
   var impl = lookupImpl || defaultLookup;
   impl(key, function (err, addrs) {
+    if (Object.keys(dnsCache).length >= DNS_MAX) dnsCache = {};
     dnsCache[key] = {
       at: Date.now(),
       ttl: err ? DNS_FAIL_TTL : DNS_TTL,

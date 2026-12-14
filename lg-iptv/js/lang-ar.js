@@ -255,6 +255,7 @@ I18n.add('ar', {
   'PIN must be 4 digits.': 'يجب أن يكون الرمز 4 أرقام.',
   'Enter PIN': 'أدخل الرمز',
   'Wrong PIN': 'رمز خاطئ',
+  'Too many wrong PINs. Try again in {n} s.': 'محاولات خاطئة كثيرة. حاول مجددًا بعد {n} ثانية.',
   'Theme': 'السمة',
   'Glass': 'زجاجي',
   'Neo Brutalism': 'نيو بروتاليزم',

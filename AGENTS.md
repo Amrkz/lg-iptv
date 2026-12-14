@@ -71,6 +71,10 @@ bash ios-app/build-mac.sh sim | archive | device                                
 ## Testing
 - `node lg-iptv/service/guard.test.js` checks the helper token, CORS, and blocked targets.
 - `node lg-iptv/js/privacy.test.js` checks the PIN hash and that a backup omits passwords and the PIN.
+- `node lg-iptv/js/settings.test.js` checks the parental lock (PIN lockout, adult category match), that a backup import cannot write the PIN or keep a lock without a PIN, and that an import keeps saved passwords.
+- `node lg-iptv/service/download.test.js` runs offline downloads against a local fake provider (resume after a dropped connection, Range answers, pause/cancel/remove, job ids that try to leave the folder).
+- `node lg-iptv/service/imgcache.test.js` checks that the picture cache skips pictures nobody waits for.
+- `node lg-iptv/js/api.test.js` and `node lg-iptv/js/player.test.js` check the provider API and the player (added on the playback branch).
 - Live and VOD still have to be played on the real TV after a helper change. Package `lg-iptv` together with `lg-iptv/service`.
 
 ## UI rules added in 1.0.6

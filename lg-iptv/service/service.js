@@ -14,6 +14,12 @@ function log(line) {
   try { fs.appendFileSync('/tmp/kayan-proxy.log', String(line) + '\n'); } catch (e) {}
 }
 
+// One stray error inside a single request must not end the whole helper: every stream
+// would stop with it. Log it and keep serving.
+process.on('uncaughtException', function (err) {
+  log('uncaught ' + String(err && err.stack || err).slice(0, 600));
+});
+
 function answer(message, err) {
   var tok = proxy.token();
   if (err || !port || !tok) {
