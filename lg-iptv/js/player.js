@@ -283,6 +283,7 @@ const Player = (() => {
   function refreshFav() {
     const on = !!(info && info.fav && API.isFav(info.fav.key));
     B.fav.classList.toggle('on', on);
+    B.fav.setAttribute('aria-pressed', on ? 'true' : 'false');
     B.fav.querySelector('.plabel').textContent = on ? tr('Favorited') : tr('Favorite');
     B.fav.classList.toggle('hidden', !(info && info.fav));
     if (B.dl) {
@@ -1653,6 +1654,7 @@ const Player = (() => {
   function dItem(o) {
     const b = document.createElement('button');
     b.className = 'd-item' + (o.now ? ' now' : '');
+    if (o.now) b.setAttribute('aria-current', 'true');
     if (o.thumb !== undefined) {
       const t = document.createElement('div');
       t.className = 'd-thumb';
@@ -1717,6 +1719,8 @@ const Player = (() => {
     hidePauseCard();
     drawerBody.innerHTML = '';
     const focusEl = builder();
+    const dt = drawerBody.querySelector('.d-title'); // the panel is named by its heading (Channels, Episodes, …)
+    drawerEl.setAttribute('aria-label', dt ? dt.textContent : '');
     drawerEl.classList.remove('hide');
     if (focusEl) focusEl.focus();
   }

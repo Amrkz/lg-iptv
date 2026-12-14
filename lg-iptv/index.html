@@ -58,7 +58,7 @@
           <input id="m-url" placeholder="http://host/playlist.m3u" autocapitalize="off" autocorrect="off" spellcheck="false" />
         </div>
         <button id="login-btn" class="btn primary" data-i18n="Sign in">Sign in</button>
-        <p id="login-err" class="err" role="alert"></p>
+        <p id="login-err" class="err" role="alert" aria-live="assertive"></p>
       </div>
       <p class="login-help" data-i18n="Arrow keys move · OK opens the keyboard · Back exits">Arrow keys move · OK opens the keyboard · Back exits</p>
       <p class="no-content-notice" data-i18n="This app does not include any channels or media. You must provide your own content.">This app does not include any channels or media. You must provide your own content.</p>
@@ -89,7 +89,7 @@
       <div id="rows" class="rows"></div>
     </div>
 
-    <div id="picker" class="picker hidden" role="dialog" aria-modal="true">
+    <div id="picker" class="picker hidden" role="dialog" aria-modal="true" aria-labelledby="picker-title">
       <div class="picker-panel">
         <div id="picker-title" class="picker-title"></div>
         <div class="picker-sub" data-i18n="Choose a version to play">Choose a version to play</div>
@@ -97,7 +97,7 @@
       </div>
     </div>
 
-    <div id="confirm" class="picker hidden" role="dialog" aria-modal="true">
+    <div id="confirm" class="picker hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body">
       <div class="picker-panel">
         <div id="confirm-title" class="picker-title"></div>
         <div id="confirm-body" class="picker-sub"></div>
@@ -108,10 +108,10 @@
     <div id="player" class="screen hidden">
       <video id="video" playsinline webkit-playsinline x-webkit-airplay="allow"></video>
       <div id="spinner" class="spinner hidden"></div>
-      <div id="player-msg" class="player-msg"></div>
-      <div id="toast" class="toast hidden"></div>
-      <div id="chnum" class="chnum hidden"></div>
-      <div id="banner" class="banner hidden">
+      <div id="player-msg" class="player-msg" role="status" aria-live="polite"></div>
+      <div id="toast" class="toast hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+      <div id="chnum" class="chnum hidden" aria-live="polite" aria-atomic="true"></div>
+      <div id="banner" class="banner hidden" aria-live="polite" aria-atomic="true">
         <div id="bn-top" class="bn-top"></div>
         <div id="bn-now" class="bn-line"></div>
         <div id="bn-next" class="bn-line dim"></div>
@@ -167,7 +167,7 @@
         </div>
       </div>
 
-      <div id="upnext" class="upnext hidden">
+      <div id="upnext" class="upnext hidden" role="region" aria-labelledby="up-title">
         <div id="up-thumb" class="up-thumb"></div>
         <div class="up-text">
           <div class="up-kicker" data-i18n="Next episode">Next episode</div>
@@ -182,8 +182,8 @@
 
       <button id="skipintro" class="skipintro hidden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg><span data-i18n="Skip intro">Skip intro</span></button>
 
-      <div id="still" class="card-box hidden">
-        <div class="cb-title" data-i18n="Are you still watching?">Are you still watching?</div>
+      <div id="still" class="card-box hidden" role="alertdialog" aria-labelledby="still-title" aria-describedby="still-sub">
+        <div id="still-title" class="cb-title" data-i18n="Are you still watching?">Are you still watching?</div>
         <div id="still-sub" class="cb-sub" data-i18n="Playback paused after 3 episodes in a row.">Playback paused after 3 episodes in a row.</div>
         <div class="up-actions">
           <button id="still-go" class="upbtn"><span data-i18n="Continue watching">Continue watching</span></button>
@@ -191,8 +191,8 @@
         </div>
       </div>
 
-      <div id="sleepcard" class="card-box hidden">
-        <div class="cb-title" data-i18n="Sleep timer">Sleep timer</div>
+      <div id="sleepcard" class="card-box hidden" role="alertdialog" aria-labelledby="sleep-title" aria-describedby="sleep-sub">
+        <div id="sleep-title" class="cb-title" data-i18n="Sleep timer">Sleep timer</div>
         <div id="sleep-sub" class="cb-sub"></div>
         <div class="up-actions">
           <button id="sleep-keep" class="upbtn"><span data-i18n="Keep watching">Keep watching</span></button>
@@ -205,20 +205,20 @@
         <div id="pc-plot" class="pc-plot"></div>
       </div>
 
-      <div id="drawer" class="drawer hide"><div id="drawer-body"></div></div>
+      <div id="drawer" class="drawer hide" role="dialog"><div id="drawer-body"></div></div>
     </div>
   </div>
-  <div id="theme-picker" class="picker hidden" role="dialog" aria-modal="true">
+  <div id="theme-picker" class="picker hidden" role="dialog" aria-modal="true" aria-labelledby="theme-picker-title">
     <div class="picker-panel">
-      <div class="picker-title" data-i18n="Theme">Theme</div>
+      <div id="theme-picker-title" class="picker-title" data-i18n="Theme">Theme</div>
       <div class="picker-sub" data-i18n="Pick a look. Focus previews it live.">Pick a look. Focus previews it live.</div>
       <div id="theme-picker-list" class="theme-picker-list"></div>
     </div>
   </div>
-  <div id="exitbox" class="picker hidden" role="dialog" aria-modal="true">
+  <div id="exitbox" class="picker hidden" role="alertdialog" aria-modal="true" aria-labelledby="exit-title" aria-describedby="exit-sub">
     <div class="picker-panel">
-      <div class="picker-title" data-i18n="Exit?">Exit?</div>
-      <div class="picker-sub" data-i18n="Leave the app and go back to the TV home screen.">Leave the app and go back to the TV home screen.</div>
+      <div id="exit-title" class="picker-title" data-i18n="Exit?">Exit?</div>
+      <div id="exit-sub" class="picker-sub" data-i18n="Leave the app and go back to the TV home screen.">Leave the app and go back to the TV home screen.</div>
       <div class="exit-actions">
         <button id="exit-stay" class="d-item" data-i18n="Stay">Stay</button>
         <button id="exit-leave" class="d-item" data-i18n="Exit">Exit</button>
