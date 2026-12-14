@@ -584,57 +584,53 @@ const App = (() => {
       const categories = allCats.filter(c => !isLocked(c)).slice(0, MAX_CATS);
       const itemsByCat = {};
       const failures = [];
-      return Promise.all(categories.map(c =>
-        API.getStreams(kind, c.category_id).then(items => {
-          items = Array.isArray(items) ? items : [];
-          if (kind === 'movies' || kind === 'series') {
-            // a shelf shows 40 cards, so only the head of a big list is grouped; the count keeps the real size
-            const grouped = groupQualities(items.slice(0, GROUP_HEAD));
-            grouped.total = items.length;
-            itemsByCat[c.category_id] = grouped;
-          } else {
-            itemsByCat[c.category_id] = items;
-          }
-        }).catch(e => { failures.push(e); itemsByCat[c.category_id] = []; }) // one slow shelf must not blank the screen
-      )).then(() => {
-        if (id !== loadId) return;
-        if (categories.length && failures.length === categories.length) throw failures[0];
-        let shown = categories;
-        if (allCats.length > 1) {
-          // first row lists EVERY category, so panels with hundreds of them stay reachable
-          itemsByCat.__cats = allCats.map(c => ({ name: c.category_name, cat: c }));
-          shown = [{ category_id: '__cats', category_name: tr('All categories'), limit: 1000 }].concat(categories);
+      // The fixed rows above the shelves (recently watched, continue watching, all categories, bento hub).
+      let prefix = [];
+      if (allCats.length > 1) {
+        // first row lists EVERY category, so panels with hundreds of them stay reachable
+        itemsByCat.__cats = allCats.map(c => ({ name: c.category_name, cat: c }));
+        prefix = [{ category_id: '__cats', category_name: tr('All categories'), limit: 1000 }];
+      }
+      if (kind === 'live') {
+        const rec = API.getRecent();
+        if (rec.length) {
+          itemsByCat.__recent = rec;
+          prefix = [{ category_id: '__recent', category_name: tr('Recently watched'), limit: 20 }].concat(prefix);
         }
-        if (kind === 'live') {
-          const rec = API.getRecent();
-          if (rec.length) {
-            itemsByCat.__recent = rec;
-            shown = [{ category_id: '__recent', category_name: tr('Recently watched'), limit: 20 }].concat(shown);
-          }
+      }
+      if (kind === 'movies' || kind === 'series') {
+        const cont = API.listProgressCollapsed(kind).slice(0, 20).map(contCard);
+        const seen = watchedRow(kind, cont);
+        if (seen.length) {
+          itemsByCat.__rec = seen;
+          prefix = [{ category_id: '__rec', category_name: tr('Recently Watched'), limit: 20 }].concat(prefix);
         }
-        if (kind === 'movies' || kind === 'series') {
-          const cont = API.listProgressCollapsed(kind).slice(0, 20).map(contCard);
-          const seen = watchedRow(kind, cont);
-          if (seen.length) {
-            itemsByCat.__rec = seen;
-            shown = [{ category_id: '__rec', category_name: tr('Recently Watched'), limit: 20 }].concat(shown);
-          }
-          if (cont.length) {
-            itemsByCat.__cont = cont;
-            shown = [{ category_id: '__cont', category_name: tr('Continue Watching'), limit: 20 }].concat(shown);
-          }
+        if (cont.length) {
+          itemsByCat.__cont = cont;
+          prefix = [{ category_id: '__cont', category_name: tr('Continue Watching'), limit: 20 }].concat(prefix);
         }
-        if (Settings.get('theme') === 'bento' && kind === 'movies') {
-          itemsByCat.__bento = [
-            { name: tr('Continue Watching'), _bento: 'recent', bento: 'recent' },
-            { name: tr('Live TV'), _bento: 'live', bento: 'live' },
-            { name: tr('Movies'), _bento: 'movies', bento: 'movies' },
-            { name: tr('Series'), _bento: 'series', bento: 'series' },
-            { name: tr('Downloads'), _bento: 'dl', bento: 'dl' }
-          ];
-          shown = [{ category_id: '__bento', category_name: tr('Home'), limit: 10 }].concat(shown);
-        }
-        render(shown, itemsByCat, kind);
+      }
+      if (Settings.get('theme') === 'bento' && kind === 'movies') {
+        itemsByCat.__bento = [
+          { name: tr('Continue Watching'), _bento: 'recent', bento: 'recent' },
+          { name: tr('Live TV'), _bento: 'live', bento: 'live' },
+          { name: tr('Movies'), _bento: 'movies', bento: 'movies' },
+          { name: tr('Series'), _bento: 'series', bento: 'series' },
+          { name: tr('Downloads'), _bento: 'dl', bento: 'dl' }
+        ];
+        prefix = [{ category_id: '__bento', category_name: tr('Home'), limit: 10 }].concat(prefix);
+      }
+      // Shelves are drawn in order as soon as they arrive: the screen no longer waits for the slowest
+      // shelf (on a real panel the 8 requests finished between 0.2 s and 1.3 s apart).
+      const ready = new Array(categories.length);
+      let shownUpTo = 0, drawn = false;
+      const readyRun = () => { let n = shownUpTo; while (n < categories.length && ready[n]) n++; return n; };
+      const hasTitles = (c) => (itemsByCat[c.category_id] || []).length > 0;
+      const firstPaint = () => {
+        drawn = true;
+        shownUpTo = readyRun();
+        const first = categories.slice(0, shownUpTo);
+        render(prefix.concat(first), itemsByCat, kind);
         // mark bento hub cards
         if (Settings.get('theme') === 'bento' && kind === 'movies') {
           const hub = rows().querySelector('.row');
@@ -648,7 +644,46 @@ const App = (() => {
           }
         }
         updateBentoLayout();
-        setSlides(categories, itemsByCat, kind);
+        setSlides(first, itemsByCat, kind);
+      };
+      const appendReady = () => {
+        const upTo = readyRun();
+        if (upTo === shownUpTo) return;
+        const more = categories.slice(shownUpTo, upTo);
+        shownUpTo = upTo;
+        UI.renderRows(rows(), more, itemsByCat, kind, handlers, true);
+      };
+      const arrived = (i) => {
+        ready[i] = true;
+        if (id !== loadId) return;
+        if (drawn) { appendReady(); return; }
+        // paint early once the shelves ready in order include one with titles (a failed first shelf waits)
+        if (categories.slice(0, readyRun()).some(hasTitles)) firstPaint();
+      };
+      return Promise.all(categories.map((c, i) =>
+        API.getStreams(kind, c.category_id).then(items => {
+          items = Array.isArray(items) ? items : [];
+          if (kind === 'movies' || kind === 'series') {
+            // a shelf shows 40 cards, so only the head of a big list is grouped; the count keeps the real size
+            const grouped = groupQualities(items.slice(0, GROUP_HEAD));
+            grouped.total = items.length;
+            itemsByCat[c.category_id] = grouped;
+          } else {
+            itemsByCat[c.category_id] = items;
+          }
+        }).catch(e => { failures.push(e); itemsByCat[c.category_id] = []; }) // one slow shelf must not blank the screen
+          .then(() => arrived(i))
+      )).then(() => {
+        if (id !== loadId) return;
+        if (!drawn) {
+          if (categories.length && failures.length === categories.length) throw failures[0];
+          firstPaint();
+          return;
+        }
+        appendReady();
+        // the slideshow picks from every shelf once all are in, without restarting the slide on screen
+        if (slides.length < 2) setSlides(categories, itemsByCat, kind);
+        else { slides = pickSlides(categories, itemsByCat); if (slideIdx >= slides.length) slideIdx = 0; }
       });
     }).catch(e => {
       if (id === loadId) UI.setMessage(rows(), tr('Could not load: {msg}', { msg: e && e.message ? e.message : e }));
