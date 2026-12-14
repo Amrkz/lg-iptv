@@ -1858,9 +1858,16 @@ const App = (() => {
     });
   });
 
-  ['#x-pass', '#m-url'].forEach(sel => {
+  // The TV keyboard's Enter / Done moves on to the next field, and from the last field to Sign in,
+  // so the viewer does not have to close the keyboard, press Down and open it again for every field.
+  const LOGIN_NEXT = { '#x-server': '#x-user', '#x-user': '#x-pass', '#x-pass': '#login-btn', '#m-url': '#login-btn' };
+  Object.keys(LOGIN_NEXT).forEach(sel => {
     UI.$(sel).addEventListener('keydown', (e) => {
-      if (e.keyCode === KEYS.ENTER) UI.$('#login-btn').click();
+      if (e.keyCode !== KEYS.ENTER || e.isComposing) return;
+      e.preventDefault();
+      const next = UI.$(LOGIN_NEXT[sel]);
+      // webOS drops a focus() made while its keyboard is closing, so move on the next turn
+      if (next) setTimeout(() => next.focus(), 0);
     });
   });
 
