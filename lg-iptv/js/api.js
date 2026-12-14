@@ -262,6 +262,7 @@ const API = (() => {
   function getStreams(kind, catId) {
     const c = getConfig();
     if (!c) return Promise.resolve([]);
+    scheduleWarm();
     const all = !catId || catId === 'all';
     if (c.type === 'm3u') {
       return Promise.resolve(m3uOf(kind).filter(i => all || i.group === catId));
@@ -316,6 +317,56 @@ const API = (() => {
     const mine = (hit ? hit.p : xtreamGet(action)).then(l => asList(l) || []).catch(e => { if (allCache[kind] === mine) delete allCache[kind]; throw e; });
     allCache[kind] = mine;
     return mine;
+  }
+
+  // ---------- search warm-up ----------
+  // The first search used to download the three whole lists and normalise every name in one go (on the TV ~115 ms per
+  // 10k items to parse and ~160 ms per 20k names to normalise, with keys blocked). Now, a few seconds after the first
+  // shelves load and while no key is being pressed, the lists are fetched one at a time and their names normalised in
+  // short slices, so a search only scans.
+  const WARM_DELAY = 8000, WARM_QUIET = 1500, WARM_SLICE_MS = 20;
+  let warmTimer = null, warmGen = -1, lastInput = 0;
+  try {
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      ['keydown', 'mousemove', 'wheel'].forEach(ev => document.addEventListener(ev, () => { lastInput = Date.now(); }, { capture: true, passive: true }));
+    }
+  } catch (e) {}
+  function quiet() { // resolves once no key or pointer move came for WARM_QUIET ms
+    return new Promise(resolve => {
+      const check = () => { const left = WARM_QUIET - (Date.now() - lastInput); if (left <= 0) resolve(); else setTimeout(check, Math.max(100, left)); };
+      check();
+    });
+  }
+  function normInSlices(list) {
+    return new Promise(resolve => {
+      let i = 0;
+      const slice = () => {
+        const t0 = Date.now();
+        while (i < list.length && Date.now() - t0 < WARM_SLICE_MS) {
+          for (let k = 0; k < 250 && i < list.length; k++, i++) {
+            const it = list[i];
+            if (it && it._n === undefined) it._n = norm(it.name || it.title);
+          }
+        }
+        if (i < list.length) setTimeout(slice, 0); else resolve();
+      };
+      slice();
+    });
+  }
+  function warmSearch() {
+    const c = getConfig();
+    if (!c) return Promise.resolve();
+    const my = gen;
+    const still = () => my === gen && getConfig() === c;
+    return ['live', 'movies', 'series'].reduce((p, kind) => p.then(() => {
+      if (!still()) return null;
+      return quiet().then(() => (still() ? getAll(kind) : null)).then(list => (list && still() ? normInSlices(list) : null), () => null);
+    }), Promise.resolve());
+  }
+  function scheduleWarm() {
+    if (warmTimer || warmGen === gen) return;
+    warmGen = gen;
+    warmTimer = setTimeout(() => { warmTimer = null; warmSearch(); }, WARM_DELAY);
   }
 
   // Fold case, Arabic letter variants, diacritics and tatweel, so "اخبار" also finds "أخبارُ".
@@ -958,6 +1009,6 @@ const API = (() => {
   }
   ensureProxy();
 
-  return { imgReady, forgetLogin, categoryName, removeProgressGroup, removeWatched, removeRecent, getWatched, addWatched, imgUrl, clearLists, norm, getAll, search, searchKind, getShortEpg, getArchiveGuide, catchupUrls, hasArchive, pref, getIntro, setIntro, getVodInfoCached, getRecent, addRecent, progressMap, getProgress, saveProgress, removeProgress, listProgress, listProgressCollapsed, parseServer, getLast, liveAltUrl, xtreamLogin, m3uLogin, ensureLoaded, getConfig, clearConfig, getCategories, getStreams, streamUrl, getSeriesInfo, getVodInfo, getFavs, toggleFav, isFav, proxyUrl, get proxyPort() { return proxyPort; }, get proxyToken() { return proxyToken; }, get proxyError() { return proxyError; } };
+  return { warmSearch, imgReady, forgetLogin, categoryName, removeProgressGroup, removeWatched, removeRecent, getWatched, addWatched, imgUrl, clearLists, norm, getAll, search, searchKind, getShortEpg, getArchiveGuide, catchupUrls, hasArchive, pref, getIntro, setIntro, getVodInfoCached, getRecent, addRecent, progressMap, getProgress, saveProgress, removeProgress, listProgress, listProgressCollapsed, parseServer, getLast, liveAltUrl, xtreamLogin, m3uLogin, ensureLoaded, getConfig, clearConfig, getCategories, getStreams, streamUrl, getSeriesInfo, getVodInfo, getFavs, toggleFav, isFav, proxyUrl, get proxyPort() { return proxyPort; }, get proxyToken() { return proxyToken; }, get proxyError() { return proxyError; } };
 })();
 window.API = API;

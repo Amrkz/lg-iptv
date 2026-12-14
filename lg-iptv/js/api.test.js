@@ -635,6 +635,41 @@ test('XMLTV: a guide that arrives as a stream is used for now/next', function ()
     assert.strictEqual(l[1].title, 'Next Show');
   });
 });
+test('search warm-up: a few seconds after the first shelf, the whole lists are fetched one at a time and normalised', function () {
+  var lists = {
+    get_live_streams: [{ stream_id: 1, name: 'Al Jazeera HD', category_id: '1' }, { stream_id: 2, name: '\u0623\u062E\u0628\u0627\u0631 Nile', category_id: '1' }],
+    get_vod_streams: [{ stream_id: 3, name: 'Nile Story (2020)', category_id: '5' }],
+    get_series: [{ series_id: 4, name: 'Nile Days', category_id: '7' }]
+  };
+  var open = 0, maxOpen = 0;
+  var env = xtreamEnv(function (url) {
+    var a = (url.match(/action=([a-z_]+)/) || [])[1];
+    open++; maxOpen = Math.max(maxOpen, open);
+    return new Promise(function (r) { env.clock.setTimeout(function () { open--; r(resp(lists[a] || [])); }, 50); });
+  });
+  var full = function () { return env.sb.fetchLog.filter(function (u) { return /_streams$|_streams&|action=get_series$/.test(u) && !/category_id=/.test(u); }); };
+  return settle(env, env.API.getStreams('live', '1'), 2000).then(function () {
+    maxOpen = 0;
+    assert.strictEqual(full().length, 0, 'nothing extra right away');
+    return idle(env, 7000);
+  }).then(function () {
+    assert.strictEqual(full().length, 0, 'still waiting');
+    return idle(env, 3000);
+  }).then(function () {
+    assert.strictEqual(full().length, 3, 'live, movies and series lists: ' + full().join(' '));
+    assert.strictEqual(maxOpen, 1, 'one list at a time');
+    return env.API.getAll('live');
+  }).then(function (live) {
+    assert.ok(live.every(function (it) { return typeof it._n === 'string'; }), 'names normalised ahead of the search');
+    var before = env.sb.fetchLog.length;
+    return settle(env, env.API.search('nile'), 2000).then(function (r) {
+      assert.strictEqual(r.live.length, 1);
+      assert.strictEqual(r.movies.length, 1);
+      assert.strictEqual(r.series.length, 1);
+      assert.ok(!env.sb.fetchLog.slice(before).some(function (u) { return /_streams$|action=get_series$/.test(u); }), 'search did not download the lists again');
+    });
+  });
+});
 
 (function run() {
   var failed = 0, i = 0;
