@@ -231,7 +231,7 @@ const Settings = (() => {
       if (!part) return;
       let name = part.split('=')[0];
       try { name = decodeURIComponent(name); } catch (e) {}
-      if (/^(password|passwd|pass|token|pin)$/i.test(name)) return;
+      if (/^(password|passwd|pass|pwd|token|access_token|auth|auth_token|key|apikey|api_key|secret|pin)$/i.test(name)) return;
       keep.push(part);
     });
     return path + (keep.length ? '?' + keep.join('&') : '') + frag;
@@ -246,6 +246,8 @@ const Settings = (() => {
 
   function exportBackup() {
     const settings = all();
+    // an XMLTV link often carries the account name and password in its query
+    settings.epgUrl = stripUrlSecrets(settings.epgUrl || '');
     delete settings.pin;
     delete settings.pinHash;
     delete settings.pinSalt;
@@ -257,25 +259,72 @@ const Settings = (() => {
     });
   }
 
+  // Only these small preferences travel in a backup. The backup is text a viewer pastes in,
+  // so it must not be able to write any other saved value (the PIN hash and its salt live
+  // in the same store).
+  const PREF_TYPES = { aspect: 'string', subStyle: 'object', audioLang: 'string', subLang: 'string', section: 'string' };
+  function hasOwn(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  function sameKind(def, v) {
+    if (typeof def === 'number') return typeof v === 'number' && isFinite(v);
+    if (typeof def === 'boolean') return typeof v === 'boolean';
+    return typeof v === 'string' && v.length <= 400;
+  }
+  function profileKey(p) {
+    return p.type === 'xtream' ? ('x:' + (p.server || '') + '|' + (p.user || '')) : ('m:' + stripUrlSecrets(p.m3u || ''));
+  }
+  // A backup leaves passwords out, so importing it must not wipe the ones saved on this device:
+  // an imported profile that matches a saved one keeps the saved password and full link,
+  // and saved profiles that are not in the backup stay.
+  function mergeProfiles(incoming) {
+    const local = getProfiles();
+    const byId = {}, byKey = {};
+    local.forEach(p => { byId[p.id] = p; byKey[profileKey(p)] = p; });
+    const list = incoming.filter(p => p && typeof p === 'object' && (p.type === 'xtream' || p.type === 'm3u')).map((p, i) => {
+      const c = {
+        id: String(p.id || ('p' + Date.now() + '_' + i)), name: String(p.name || '').slice(0, 120), type: p.type,
+        server: String(p.server || ''), user: String(p.user || ''), m3u: String(p.m3u || ''), ts: Number(p.ts) || 0
+      };
+      if (typeof p.pass === 'string' && p.pass) c.pass = p.pass; // a backup made before 9 November 2026
+      const mine = byId[c.id] || byKey[profileKey(c)];
+      if (mine) {
+        c.id = mine.id;
+        if (!c.pass && mine.pass) c.pass = mine.pass;
+        if (mine.m3u && stripUrlSecrets(mine.m3u) === stripUrlSecrets(c.m3u)) c.m3u = mine.m3u;
+      }
+      return c;
+    });
+    const taken = {};
+    list.forEach(p => { taken[p.id] = true; taken[profileKey(p)] = true; });
+    local.forEach(p => { if (!taken[p.id] && !taken[profileKey(p)]) list.push(p); });
+    return list.slice(0, 8);
+  }
+
   function importBackup(text) {
     let data;
     try { data = JSON.parse(text); } catch (e) { return { ok: false, error: 'badjson' }; }
-    if (!data || !data.settings) return { ok: false, error: 'badjson' };
-    Object.keys(data.settings).forEach(k => {
-      if (k === 'pinHash' || k === 'pinSalt') return;
-      if (k === 'pin') {
-        if (/^\d{4}$/.test(String(data.settings.pin || ''))) set('pin', String(data.settings.pin));
-        return;
-      }
-      if (Object.prototype.hasOwnProperty.call(DEF, k)) set(k, data.settings[k]);
+    if (!data || typeof data.settings !== 'object' || !data.settings) return { ok: false, error: 'badjson' };
+    const s = data.settings;
+    // an old backup may carry the PIN as digits; it goes in first so a lock that comes with it has its PIN
+    if (/^\d{4}$/.test(String(s.pin || ''))) set('pin', String(s.pin));
+    Object.keys(s).forEach(k => {
+      if (k === 'pin' || k === 'pinHash' || k === 'pinSalt') return;
+      if (!hasOwn(DEF, k) || !sameKind(DEF[k], s[k])) return;
+      if (k === 'pinOn' && s[k] && !pinIsSet()) return; // a lock without a PIN would only look locked
+      if (k === 'epgUrl' && s[k] && stripUrlSecrets(String(get('epgUrl') || '')) === s[k]) return; // keep the saved link, which has its password
+      set(k, s[k]);
     });
-    if (Array.isArray(data.profiles)) saveProfiles(data.profiles);
-    if (data.prefs) Object.keys(data.prefs).forEach(k => { if (data.prefs[k] != null) API.pref(k, data.prefs[k]); });
-    if (data.lang) { try { localStorage.setItem('iptv_lang', data.lang); } catch (e) {} }
+    if (Array.isArray(data.profiles)) saveProfiles(mergeProfiles(data.profiles));
+    if (data.prefs && typeof data.prefs === 'object') {
+      Object.keys(PREF_TYPES).forEach(k => {
+        const v = data.prefs[k];
+        if (v != null && typeof v === PREF_TYPES[k]) API.pref(k, v);
+      });
+    }
+    if (typeof data.lang === 'string' && /^[a-z]{2,3}$/.test(data.lang)) { try { localStorage.setItem('iptv_lang', data.lang); } catch (e) {} }
     return { ok: true };
   }
 
-  function resetAll() {
+    function resetAll() {
     Object.keys(DEF).forEach(k => { try { localStorage.removeItem('iptv_pref_set_' + k); } catch (e) {} });
     try {
       localStorage.removeItem('iptv_pref_set_pinHash');
@@ -287,7 +336,7 @@ const Settings = (() => {
 
   function clearCache() {
     try {
-      ['prog', 'watched_movies', 'watched_series', 'recent', 'intro'].forEach(k => localStorage.removeItem('iptv_' + k));
+      ['prog', 'watched_movies', 'watched_series', 'recent', 'intro', 'pref_searchQ'].forEach(k => localStorage.removeItem('iptv_' + k));
     } catch (e) {}
   }
 
@@ -299,23 +348,55 @@ const Settings = (() => {
     for (let i = 0; i < x.length; i++) n |= x.charCodeAt(i) ^ y.charCodeAt(i);
     return n === 0;
   }
+  // Too many wrong PINs close the lock for a while (4 digits are only 10 000 tries on a remote).
+  const PIN_TRIES = 5;
+  function pinFailState() {
+    try { return JSON.parse(localStorage.getItem('iptv_pinfail') || 'null') || { n: 0, until: 0 }; } catch (e) { return { n: 0, until: 0 }; }
+  }
+  function pinFailSave(st) {
+    try { localStorage.setItem('iptv_pinfail', JSON.stringify(st)); } catch (e) {}
+  }
+  // seconds until another PIN may be tried (0 = now)
+  function pinLockLeft() {
+    const left = Math.ceil(((pinFailState().until || 0) - Date.now()) / 1000);
+    return left > 0 ? left : 0;
+  }
+  // true when a PIN is set and the lock is on: changing the lock then needs the PIN
+  function pinGuarded() {
+    return !!get('pinOn') && pinIsSet();
+  }
   function pinOk(code) {
     migratePin();
     if (!get('pinOn')) return true;
+    if (pinLockLeft() > 0) return false;
     const digits = String(code || '').replace(/\D/g, '').slice(0, 4);
+    let ok;
     if (pinIsSet()) {
       if (!window.PinHash || digits.length !== 4) return false;
-      return sameHash(PinHash.hashPin(digits, String(API.pref('set_pinSalt') || '')), String(API.pref('set_pinHash') || ''));
+      ok = sameHash(PinHash.hashPin(digits, String(API.pref('set_pinSalt') || '')), String(API.pref('set_pinHash') || ''));
+    } else {
+      const legacy = String(API.pref('set_pin') || '');
+      ok = /^\d{4}$/.test(legacy) ? digits === legacy : true;
     }
-    const legacy = String(API.pref('set_pin') || '');
-    if (/^\d{4}$/.test(legacy)) return digits === legacy;
-    return true;
+    const st = pinFailState();
+    if (ok) {
+      if (st.n || st.until) pinFailSave({ n: 0, until: 0 });
+      return true;
+    }
+    st.n = (st.n || 0) + 1;
+    if (st.n >= PIN_TRIES) st.until = Date.now() + Math.min(900, 30 * Math.pow(2, st.n - PIN_TRIES)) * 1000;
+    pinFailSave(st);
+    return false;
   }
 
+  // Names a viewer would call adult. A word boundary (\b) cannot sit after "+", so "18+" never matched before.
+  const ADULT_EN = /(^|[^a-z0-9])(adults?(?!\s+swim)|xxx|porn\w*|nsfw|erotic\w*|hentai|playboy|18\s*\+|\+\s*18|18\s*plus)(?![a-z0-9])/i;
+  const ADULT_AR = /(\u0627\u0628\u0627\u062d\u064a|\u0625\u0628\u0627\u062d\u064a|\u0644\u0644\u0643\u0628\u0627\u0631)/;
   function catLocked(name) {
     if (!get('pinOn')) return false;
     if (!get('lockAdult')) return false;
-    return /\b(adult|xxx|18\+|porn|nsfw)\b/i.test(String(name || ''));
+    const n = String(name || '');
+    return ADULT_EN.test(n) || ADULT_AR.test(n);
   }
 
   function hlsBufferOpts(isLive) {
@@ -457,7 +538,7 @@ const Settings = (() => {
     VERSION, DEF, THEMES, get, set, all, applyAll, build, cycle, toggle,
     exportBackup, importBackup, resetAll, clearCache,
     getProfiles, saveProfiles, rememberProfile, currentProfileId, setCurrentProfileId,
-    pinOk, catLocked, hlsBufferOpts,
+    pinOk, pinGuarded, pinLockLeft, catLocked, hlsBufferOpts,
     themeMeta, themeLabel, applyTheme, syncFrost, cycleTheme
   };
 })();
