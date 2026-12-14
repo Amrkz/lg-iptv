@@ -506,7 +506,8 @@ html[lang="ar"] #logout { font-size: 22px; padding: 10px 14px; }
 
 /* offline downloads */
 .card .dl-badge { position: absolute; top: 10px; right: 12px; padding: 4px 10px; border-radius: 8px; background: rgba(229, 9, 20, 0.92); color: #fff; font-size: 16px; font-weight: 700; letter-spacing: 0.04em; }
-.confirm-actions { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
+.confirm-actions { display: flex; flex-direction: column; margin-top: 18px; }
+.confirm-actions .d-item + .d-item { margin-top: 12px; } /* margin, not flex gap: webOS 6 Chromium 79 has no flex gap */
 .confirm-actions .d-item.primary { background: var(--accent); color: #fff; }
 #btn-dl.on { color: var(--accent); }
 
@@ -514,7 +515,8 @@ html[lang="ar"] #logout { font-size: 22px; padding: 10px 14px; }
 .confirm-input { width: 100%; margin: 14px 0 8px; padding: 16px 18px; font-size: 28px; border-radius: 10px; border: 2px solid rgba(255,255,255,0.18); background: #111; color: #fff; }
 
 /* Recent: vertical tabs (Live TV / Movies / Series) */
-.rtabs { display: none; position: absolute; z-index: 3; left: 60px; top: 560px; flex-direction: column; gap: 14px; }
+.rtabs { display: none; position: absolute; z-index: 3; left: 60px; top: 560px; flex-direction: column; }
+.rtabs .rtab + .rtab { margin-top: 14px; }
 .rtabs.on { display: flex; }
 html[dir="rtl"] .rtabs { left: auto; right: 60px; }
 .rtab { min-width: 220px; padding: 18px 26px; border-radius: 16px; border: 2px solid transparent; background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.7); font-size: 26px; font-weight: 600; text-align: start; cursor: pointer; }
@@ -547,8 +549,8 @@ html[data-theme] .hero h2 { line-height: 1.32; }
 html[dir="rtl"] .row h3.head-link::after { content: '\2039'; }
 
 /* ---------- Search first: the leading pill in the menu ---------- */
-.navbtn.searchnav { display: inline-flex; align-items: center; gap: 10px; border: 2px solid rgba(255, 255, 255, 0.4); }
-.navbtn.searchnav .search-ico { width: 30px; height: 30px; fill: currentColor; flex: none; }
+.navbtn.searchnav { display: inline-flex; align-items: center; border: 2px solid rgba(255, 255, 255, 0.4); }
+.navbtn.searchnav .search-ico { width: 30px; height: 30px; margin-inline-end: 10px; fill: currentColor; flex: none; }
 .navbtn.searchnav:focus { border-color: #fff; }
 .search-form { margin: 0; padding: 0; }
 .search-input { -webkit-appearance: none; appearance: none; box-sizing: border-box; }
@@ -573,8 +575,8 @@ html[dir="rtl"] .touchback svg { transform: scaleX(-1); }
 
 /* global search: one section per kind (Live / Movies / Series), each fills in on its own */
 .search-sec { pointer-events: auto; background: var(--ink); }
-.search-status { display: flex; align-items: baseline; gap: 18px; padding: 14px var(--gutter) 18px; color: var(--text-3); font: 700 26px var(--ui); }
-.search-status b { font: 900 40px/1.2 var(--display); text-transform: uppercase; letter-spacing: 0.02em; color: var(--text-2, #cfcfd6); }
+.search-status { display: flex; align-items: baseline; padding: 14px var(--gutter) 18px; color: var(--text-3); font: 700 26px var(--ui); }
+.search-status b { margin-inline-end: 18px; font: 900 40px/1.2 var(--display); text-transform: uppercase; letter-spacing: 0.02em; color: var(--text-2, #cfcfd6); }
 .search-status.none b { color: var(--text-3); }
 
 /* Android app: the native picture is drawn under the page, so the page is see-through while it plays.
