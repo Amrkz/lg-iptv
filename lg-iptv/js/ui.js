@@ -55,9 +55,12 @@ const UI = (() => {
   }
 
   // handlers: { pick(item, kind, rowItems), fav(item, kind) -> bool|null, isFav(item, kind) -> bool, progress(item, kind) -> 0..1 }
-  function renderRows(container, categories, itemsByCat, kind, handlers) {
-    container.innerHTML = '';
-    container.scrollTop = 0;
+  // append = add these rows under the ones already shown (shelves that arrived later), keeping focus and scroll
+  function renderRows(container, categories, itemsByCat, kind, handlers, append) {
+    if (!append) {
+      container.innerHTML = '';
+      container.scrollTop = 0;
+    }
     let count = 0;
     (categories || []).forEach(cat => {
       const rk = cat.kind || kind; // a row may carry its own kind (search results)
@@ -202,7 +205,7 @@ const UI = (() => {
       row.appendChild(itemsEl);
       container.appendChild(row);
     });
-    if (!count) setMessage(container, tr('Nothing here yet.'));
+    if (!count && !append) setMessage(container, tr('Nothing here yet.'));
     lazyImages(container);
   }
 
