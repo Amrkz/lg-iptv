@@ -37,7 +37,7 @@ One web app (`lg-iptv/`) is shipped to several platforms:
 ## Build and install
 **LG TV** (run on Amr's Mac, which is on the same network as the TV at 192.168.100.10, MAC address 70:97:41:25:25:0e). The helper service has to be in the package or playback stays on the TV browser:
 ```
-cd ~/Developer/lg-iptv-github && git pull -q && ares-package lg-iptv lg-iptv/service -o ~/Desktop/KayanIPTV \
+cd ~/Developer/lg-iptv-github && git pull -q && ares-package lg-iptv lg-iptv/service -e "*.test.js" -o ~/Desktop/KayanIPTV \
  && ares-install -d tv ~/Desktop/KayanIPTV/com.amrkz.kayaniptv_1.0.0_all.ipk && ares-launch -d tv com.amrkz.kayaniptv
 ```
 If the TV is off, send it a Wake-on-LAN packet first. Uninstall the old `com.amrkz.lumioplayer` app by hand first; its logins do not move. A healthy helper listens on port `18491` (the TV's LAN address and `127.0.0.1`, or `0.0.0.0` only if the TV reports no LAN address). The log is `/tmp/kayan-proxy.log`.
