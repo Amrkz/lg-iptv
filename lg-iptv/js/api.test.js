@@ -292,6 +292,120 @@ test('XMLTV: M3U channels are matched by tvg-id', function () {
   }).then(function (l) { assert.strictEqual(l[0].title, 'Morning & News'); });
 });
 
+// ---- M3U parser: the fast parser gives exactly what the old regex parser gave ----
+// refParseM3U is the regex parser that api.js used until the speed change, kept here as the reference.
+var REF_TR = function (s) { return s; };
+function refClassify(url) {
+  if (/\/series\//i.test(url)) return 'series';
+  if (/\/movie\//i.test(url) || /\.(mp4|mkv|avi)(\?|$)/i.test(url)) return 'movies';
+  return 'live';
+}
+function refParseM3U(text) {
+  var tr = REF_TR, classify = refClassify;
+
+    const lines = text.split(/\r?\n/);
+    const items = [];
+    let cur = null, extgrp = '';
+    lines.forEach(line => {
+      line = line.trim();
+      if (line.indexOf('#EXTGRP:') === 0) {
+        extgrp = line.slice(8).trim();
+        if (cur && !cur.titled && extgrp) cur.group = extgrp; // the tag may also come after #EXTINF
+      } else if (line.indexOf('#EXTINF') === 0) {
+        // blank out quoted attributes first, so the title is everything after the first remaining comma
+        const nameMatch = line.replace(/"[^"]*"/g, '""').match(/,(.*)$/);
+        const logoMatch = line.match(/tvg-logo="([^"]*)"/);
+        const groupMatch = line.match(/group-title="([^"]*)"/);
+        const idMatch = line.match(/tvg-id="([^"]*)"/);
+        cur = {
+          name: nameMatch && nameMatch[1].trim() ? nameMatch[1].trim() : tr('Unknown'),
+          icon: logoMatch ? logoMatch[1] : '',
+          group: groupMatch && groupMatch[1] ? groupMatch[1] : (extgrp || tr('Other')),
+          titled: !!(groupMatch && groupMatch[1]),
+          tvg: idMatch ? idMatch[1] : '', // the XMLTV channel id
+          url: ''
+        };
+      } else if (line && line.charAt(0) !== '#' && cur) {
+        cur.url = line;
+        cur.type = classify(line);
+        delete cur.titled;
+        items.push(cur);
+        cur = null;
+        extgrp = '';
+      }
+    });
+    return items;
+}
+function m3uEdgeText() {
+  return [
+    '\uFEFF#EXTM3U x-tvg-url="http://e/g.xml"',
+    '#EXTINF:-1 tvg-id="bbc.uk" tvg-logo="http://x/l.png" group-title="News, UK",BBC One, HD',
+    'http://h/live/u/p/1.m3u8',
+    '  #EXTINF:-1 tvg-name="A, B" group-title="",  Spaced title  ',
+    '   http://h/live/u/p/2.ts   ',
+    '#EXTGRP:Sports',
+    '#EXTINF:-1,Sky Sports',
+    '#EXTVLCOPT:http-user-agent=x',
+    'http://h/live/u/p/3.ts',
+    '#EXTINF:-1 group-title="Films",',
+    'http://h/movie/u/p/4.mkv',
+    '#EXTINF:-1 tvg-logo="http://x/"quoted".png",Odd "Quoted" Title, part 2',
+    'http://h/series/u/p/5.mp4',
+    '#EXTINF:-1 tvg-id="unclosed,Lone quote title',
+    'http://h/live/u/p/6',
+    '#EXTINF:-1 x-tvg-logo="http://a/b.png" tvg-logo="http://c/d.png",Second logo wins? no, first',
+    'http://h/live/u/p/7.m3u8?token=a,b',
+    '#EXTINF:-1 group-title="G1",After group',
+    '#EXTGRP:Ignored because titled',
+    'http://h/live/u/p/8.m3u8',
+    '#EXTINF:-1,No group then extgrp',
+    '#EXTGRP:Late group',
+    'http://h/live/u/p/9.m3u8',
+    '#EXTINF:-1 tvg-id="" tvg-logo="",',
+    '',
+    'http://h/movie/u/p/10.avi',
+    '#EXTINF:-1,\u0627\u0644\u0646\u064A\u0644 HD',
+    'http://h/live/u/p/11.m3u8',
+    'http://h/orphan/without/extinf.ts',
+    '#EXTINF:-1,Last without newline',
+    'http://h/live/u/p/12.m3u8'
+  ].join('\r\n') + '\n\n#EXTINF:-1,Trailing\nhttp://h/live/u/p/13.ts';
+}
+function m3uBigText(n) {
+  var words = ['Alpha', 'Nile', 'Royal', 'Sky', 'Sport', 'News', 'Cinema', 'Kids'];
+  var out = ['#EXTM3U'], seed = 7;
+  function rnd(k) { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % k; }
+  for (var i = 1; i <= n; i++) {
+    var kind = i % 10 < 6 ? 'live' : i % 10 < 9 ? 'movie' : 'series';
+    var attrs = (rnd(5) ? ' tvg-id="c' + i + '"' : '') + (rnd(4) ? ' tvg-logo="http://img.test/' + i + '.png"' : '') + (rnd(6) ? ' group-title="' + words[rnd(8)] + (rnd(3) ? '' : ', ' + words[rnd(8)]) + '"' : '');
+    if (!rnd(9)) out.push('#EXTGRP:' + words[rnd(8)]);
+    out.push('#EXTINF:-1' + attrs + ',' + words[rnd(8)] + ' ' + words[rnd(8)] + (rnd(7) ? '' : ', Part ' + i) + ' ' + i);
+    if (!rnd(11)) out.push('#EXTVLCOPT:http-referrer=http://r.test/');
+    out.push('http://h.test/' + kind + '/u/p/' + i + (kind === 'live' ? '.m3u8' : '.mp4'));
+  }
+  return out.join(rnd(2) ? '\n' : '\r\n');
+}
+function sameAsReference(text) {
+  var env = loadApi({ fetch: function () { return Promise.resolve(resp(text)); } });
+  var ref = refParseM3U(text);
+  return env.API.m3uLogin('http://list.test/a.m3u').then(function () {
+    return Promise.all(['live', 'movies', 'series'].map(function (k) { return env.API.getAll(k); }));
+  }).then(function (lists) {
+    ['live', 'movies', 'series'].forEach(function (k, i) {
+      var want = ref.filter(function (x) { return x.type === k; });
+      assert.strictEqual(lists[i].length, want.length, k + ' count');
+      for (var j = 0; j < want.length; j++) assert.deepStrictEqual(JSON.parse(JSON.stringify(lists[i][j])), want[j], k + ' item ' + j);
+    });
+    return ref.length;
+  });
+}
+test('M3U fast parser: same items as the old regex parser on edge cases (CRLF, BOM, quotes, #EXTGRP, blank lines)', function () {
+  return sameAsReference(m3uEdgeText()).then(function (n) { assert.strictEqual(n, 13); });
+});
+test('M3U fast parser: same items as the old regex parser on a 20k-entry playlist', function () {
+  return sameAsReference(m3uBigText(20000)).then(function (n) { assert.strictEqual(n, 20000); });
+});
+
 // ---- TV helper address ----
 // advance the fake clock in small steps, letting promises run between steps, until the promise settles
 function settle(env, p, maxMs) {
