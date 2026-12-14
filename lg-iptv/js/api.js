@@ -384,11 +384,8 @@ const API = (() => {
       const title = t ? xmlText(t[1]) : '';
       if (!title) continue;
       const key = xmlText(ch[1]).toLowerCase();
-      const w = a[1].match(/^\s*(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/);
-      (idx[key] || (idx[key] = [])).push({
-        title, desc: d ? xmlText(d[1]) : '', start, end,
-        startStr: w ? w[1] + '-' + w[2] + '-' + w[3] + ' ' + w[4] + ':' + w[5] + ':00' : ''
-      });
+      // no startStr: replay links need the provider's own clock text, which an XMLTV file (any time zone) cannot give
+      (idx[key] || (idx[key] = [])).push({ title, desc: d ? xmlText(d[1]) : '', start, end, startStr: '' });
       n++;
     }
     Object.keys(idx).forEach(k => { idx[k].sort((x, y) => x.start - y.start); });
