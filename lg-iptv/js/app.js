@@ -1771,7 +1771,9 @@ const App = (() => {
     if (a && a.classList && a.classList.contains('card')) return;
     let target = null;
     if (back.name) {
-      target = Array.from(rows().querySelectorAll('.card')).filter(c => { const t = c.querySelector('.title span'); return t && t.textContent === back.name; })[0] || null;
+      const find = () => Array.from(rows().querySelectorAll('.card')).filter(c => { const t = c.querySelector('.title span'); return t && t.textContent === back.name; })[0] || null;
+      target = find();
+      if (!target && UI.fillAll) { UI.fillAll(rows()); target = find(); } // the card may be further along than the first cards built
     }
     if (!target && back.kind) target = rows().querySelector('.search-sec[data-kind="' + back.kind + '"] .card');
     if (target) place(target);
