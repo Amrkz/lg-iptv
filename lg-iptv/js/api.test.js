@@ -368,6 +368,99 @@ test('stream, catch-up and alternate URLs', function () {
   assert.strictEqual(JSON.stringify(s), JSON.stringify({ server: 'http://h.test:8080', user: 'a b', pass: 'c' }));
 });
 
+// ---- XMLTV read piece by piece: same guide as the old one-string regex parser ----
+function loadApiInternals(fetchFn) {
+  var env = loadApi({ fetch: fetchFn || function () { return Promise.reject(new Error('x')); } });
+  var src = SRC.replace('return { getWatched,', 'return { _parseXmltv: parseXmltv, _xmltvReader: xmltvReader, getWatched,')
+    .replace('const API = (() => {', 'var API_T = (() => {').replace('window.API = API;', '');
+  env.sb.TextDecoder = TextDecoder;
+  vm.runInContext(src, env.sb);
+  env.API = env.sb.API_T;
+  return env;
+}
+function refParseXmltv(text, sb) {
+  var xmlText = sb.__xmlText, xmltvTime = sb.__xmltvTime;
+  var now = sb.Date.now();
+  var from = now - 3600000, to = now + 36 * 3600000;
+  var idx = {}, n = 0;
+  var re = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/g, m;
+  while ((m = re.exec(text))) {
+    var at = m[1];
+    var a = at.match(/\bstart\s*=\s*"([^"]*)"/), z = at.match(/\bstop\s*=\s*"([^"]*)"/), ch = at.match(/\bchannel\s*=\s*"([^"]*)"/);
+    if (!a || !z || !ch) continue;
+    var start = xmltvTime(a[1]), end = xmltvTime(z[1]);
+    if (!start || !end || end <= from || start >= to) continue;
+    var t = m[2].match(/<title\b[^>]*>([\s\S]*?)<\/title>/);
+    var d = m[2].match(/<desc\b[^>]*>([\s\S]*?)<\/desc>/);
+    var title = t ? xmlText(t[1]) : '';
+    if (!title) continue;
+    var key = xmlText(ch[1]).toLowerCase();
+    (idx[key] || (idx[key] = [])).push({ title: title, desc: d ? xmlText(d[1]) : '', start: start, end: end, startStr: '' });
+    n++;
+  }
+  Object.keys(idx).forEach(function (k) { idx[k].sort(function (x, y) { return x.start - y.start; }); });
+  return n ? idx : null;
+}
+function bigGuide(env) {
+  var now = env.clock.now, out = ['<?xml version="1.0" encoding="UTF-8"?>\n<tv>\n'];
+  function ts(ms) { var d = new Date(ms); var p = function (v) { return (v < 10 ? '0' : '') + v; }; return d.getUTCFullYear() + p(d.getUTCMonth() + 1) + p(d.getUTCDate()) + p(d.getUTCHours()) + p(d.getUTCMinutes()) + '00 +0000'; }
+  for (var c = 0; c < 60; c++) {
+    out.push('<channel id="Ch' + c + '"><display-name>\u0642\u0646\u0627\u0629 ' + c + '</display-name></channel>\n');
+    for (var p = 0; p < 40; p++) {
+      var st = now - 30 * 3600000 + p * 2 * 3600000;
+      out.push('<programme start="' + ts(st) + '" stop="' + ts(st + 2 * 3600000) + '" channel="Ch' + c + '">\n  <title lang="ar">\u0628\u0631\u0646\u0627\u0645\u062C ' + c + '-' + p + ' &amp; \u0623\u062E\u0628\u0627\u0631</title>\n' +
+        (p % 3 ? '  <desc><![CDATA[Line <b>' + p + '</b> \u00e9t\u00e9]]></desc>\n' : '') + '</programme>\n');
+    }
+    out.push('<programmes-note>not a programme</programmes-note>\n');
+  }
+  out.push('</tv>\n');
+  return out.join('');
+}
+function streamResp(text, size) {
+  var bytes = Buffer.from(text, 'utf8'), at = 0;
+  return { ok: true, status: 200, body: { getReader: function () {
+    return { read: function () {
+      if (at >= bytes.length) return Promise.resolve({ done: true });
+      var piece = new Uint8Array(bytes.slice(at, at + size)); at += size; // cuts tags, entities and UTF-8 letters in two
+      return Promise.resolve({ done: false, value: piece });
+    }, cancel: function () {} };
+  } }, text: function () { return Promise.resolve(text); } };
+}
+test('XMLTV: read in pieces (cut at every 7 bytes) gives exactly the old one-string result', function () {
+  var env = loadApiInternals();
+  env.clock.now = Date.UTC(2027, 0, 15, 8, 30, 0);
+  vm.runInContext(SRC.match(/  function xmlText\(s\) \{[\s\S]*?\n  \}\n/)[0].replace('function xmlText', '__xmlText = function') +
+    SRC.match(/  function xmltvTime\(s\) \{[\s\S]*?\n  \}\n/)[0].replace('function xmltvTime', '__xmltvTime = function'), env.sb);
+  var text = bigGuide(env) + XMLTV;
+  var want = JSON.stringify(refParseXmltv(text, env.sb));
+  assert.ok(want.length > 1000);
+  assert.strictEqual(JSON.stringify(env.API._parseXmltv(text)), want, 'whole text');
+  var r = env.API._xmltvReader();
+  var bytes = Buffer.from(text, 'utf8'), dec = new TextDecoder('utf-8');
+  for (var i = 0; i < bytes.length; i += 7) r.push(dec.decode(bytes.slice(i, i + 7), { stream: true }));
+  r.push(dec.decode());
+  assert.strictEqual(JSON.stringify(r.end()), want, 'pieces');
+});
+test('XMLTV: a guide that arrives as a stream is used for now/next', function () {
+  var env = loadApi({
+    settings: { get: function (k) { return k === 'epgUrl' ? 'http://epg.test/guide.xml' : null; } },
+    fetch: function (url) {
+      if (/epg\.test/.test(url)) return Promise.resolve(streamResp(XMLTV, 5));
+      return Promise.resolve(resp('#EXTINF:-1 tvg-id="bbc.uk",BBC\nhttp://h/live/u/p/1.ts\n'));
+    }
+  });
+  env.sb.TextDecoder = TextDecoder;
+  env.clock.now = Date.UTC(2027, 0, 15, 8, 30, 0);
+  return env.API.m3uLogin('http://list.test/a.m3u').then(function () { return env.API.getStreams('live'); }).then(function (live) {
+    return settle(env, env.API.getShortEpg(live[0].stream_id, live[0]), 5000);
+  }).then(function (l) {
+    assert.strictEqual(l.length, 2);
+    assert.strictEqual(l[0].title, 'Morning & News');
+    assert.strictEqual(l[0].desc, 'Top <b>stories</b>');
+    assert.strictEqual(l[1].title, 'Next Show');
+  });
+});
+
 (function run() {
   var failed = 0, i = 0;
   function next() {

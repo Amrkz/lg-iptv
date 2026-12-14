@@ -366,36 +366,90 @@ const API = (() => {
     if (m[7]) t -= (m[7] === '-' ? -1 : 1) * ((+m[8]) * 60 + (+m[9])) * 60000;
     return t;
   }
-  function parseXmltv(text) {
+  // The guide is read piece by piece as it downloads: each complete <programme> is kept only if it is near now,
+  // so the whole file (often 50 MB+) is never held as one string, and the page gets a turn between pieces.
+  // Parsing a 12 MB guide in one go blocked the TV for ~1 s (a 50 MB guide: ~4 s).
+  function xmltvReader() {
     const now = Date.now();
     const from = now - 3600000, to = now + 36 * 3600000;
     const idx = {};
-    let n = 0;
-    const re = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/g;
-    let m;
-    while ((m = re.exec(text))) {
-      const at = m[1];
+    let n = 0, buf = '';
+    // a kept title would otherwise point into the piece of the file it was cut from and keep that piece alive
+    const own = (s) => (' ' + s).slice(1);
+    function one(at, body) {
       const a = at.match(/\bstart\s*=\s*"([^"]*)"/), z = at.match(/\bstop\s*=\s*"([^"]*)"/), ch = at.match(/\bchannel\s*=\s*"([^"]*)"/);
-      if (!a || !z || !ch) continue;
+      if (!a || !z || !ch) return;
       const start = xmltvTime(a[1]), end = xmltvTime(z[1]);
-      if (!start || !end || end <= from || start >= to) continue;
-      const t = m[2].match(/<title\b[^>]*>([\s\S]*?)<\/title>/);
-      const d = m[2].match(/<desc\b[^>]*>([\s\S]*?)<\/desc>/);
+      if (!start || !end || end <= from || start >= to) return;
+      const t = body.match(/<title\b[^>]*>([\s\S]*?)<\/title>/);
+      const d = body.match(/<desc\b[^>]*>([\s\S]*?)<\/desc>/);
       const title = t ? xmlText(t[1]) : '';
-      if (!title) continue;
-      const key = xmlText(ch[1]).toLowerCase();
+      if (!title) return;
+      const key = own(xmlText(ch[1]).toLowerCase());
       // no startStr: replay links need the provider's own clock text, which an XMLTV file (any time zone) cannot give
-      (idx[key] || (idx[key] = [])).push({ title, desc: d ? xmlText(d[1]) : '', start, end, startStr: '' });
+      (idx[key] || (idx[key] = [])).push({ title: own(title), desc: d ? own(xmlText(d[1])) : '', start, end, startStr: '' });
       n++;
     }
-    Object.keys(idx).forEach(k => { idx[k].sort((x, y) => x.start - y.start); });
-    return n ? idx : null;
+    return {
+      push(chunk) {
+        buf += chunk;
+        let pos = 0;
+        for (;;) {
+          let s = buf.indexOf('<programme', pos);
+          if (s < 0) { pos = Math.max(pos, buf.length - 10); break; } // keep a tail: the tag may be cut in two
+          const c = buf.charAt(s + 10);
+          if (c && /\w/.test(c)) { pos = s + 10; continue; } // <programmes is not a programme (same as the old \b)
+          const gt = buf.indexOf('>', s + 10);
+          if (gt < 0) { pos = s; break; }
+          const close = buf.indexOf('</programme>', gt + 1);
+          if (close < 0) { pos = s; break; }
+          one(buf.substring(s + 10, gt), buf.substring(gt + 1, close));
+          pos = close + 12;
+        }
+        buf = buf.slice(pos);
+      },
+      end() {
+        buf = '';
+        Object.keys(idx).forEach(k => { idx[k].sort((x, y) => x.start - y.start); });
+        return n ? idx : null;
+      }
+    };
+  }
+  function parseXmltv(text) {
+    const r = xmltvReader();
+    r.push(String(text || ''));
+    return r.end();
+  }
+  function readGuide(url) {
+    return withTimeout(fetch(url), 60000).then(res => {
+      if (!res.ok) throw new Error(tr('Server error {code}', { code: res.status }));
+      if (!res.body || !res.body.getReader || typeof TextDecoder === 'undefined') return res.text().then(parseXmltv);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder('utf-8');
+      const xr = xmltvReader();
+      let since = Date.now();
+      // a fast network hands over pieces back to back: let keys and painting run between them
+      const breathe = () => {
+        if (Date.now() - since < 40) return Promise.resolve();
+        return new Promise(resolve => setTimeout(resolve, 0)).then(() => { since = Date.now(); });
+      };
+      const PIECE = 131072; // a big piece is read in parts of this many characters
+      const feed = (s, i) => {
+        if (i >= s.length) return Promise.resolve();
+        xr.push(s.substring(i, i + PIECE));
+        return breathe().then(() => feed(s, i + PIECE));
+      };
+      const step = () => reader.read().then(r => {
+        if (r.done) { xr.push(dec.decode()); return xr.end(); }
+        return feed(dec.decode(r.value, { stream: true }), 0).then(step);
+      });
+      return step().catch(e => { try { reader.cancel(); } catch (x) {} throw e; });
+    });
   }
   function getGuide(url) {
     if (guide && guide.url === url && Date.now() - guide.t < (guide.ok === false ? GUIDE_FAIL_TTL : GUIDE_TTL)) return guide.p;
     const g = { url, t: Date.now(), ok: null, p: null };
-    g.p = fetchText(url).then(text => {
-      const idx = parseXmltv(text);
+    g.p = readGuide(url).then(idx => {
       g.ok = !!idx;
       return idx;
     }).catch(() => { g.ok = false; return null; });
