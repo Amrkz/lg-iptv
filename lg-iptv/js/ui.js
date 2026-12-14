@@ -155,9 +155,10 @@ const UI = (() => {
           if (window.pointerAiming && !window.pointerAiming()) return; // remote movement scrolls tiles under a resting cursor
           if (document.activeElement !== card) { try { card.focus({ preventScroll: true }); } catch (e) { card.focus(); } }
         });
-        card.addEventListener('click', () => handlers.pick(it, rk, items));
+        // the whole list goes to the player (not only the cards drawn), so channel up/down covers the full category
+        card.addEventListener('click', () => handlers.pick(it, rk, all));
         card.addEventListener('keydown', (e) => {
-          if (e.keyCode === KEYS.ENTER) { e.preventDefault(); handlers.pick(it, rk, items); }
+          if (e.keyCode === KEYS.ENTER) { e.preventDefault(); handlers.pick(it, rk, all); }
           else if (e.keyCode === KEYS.YELLOW) {
             e.preventDefault();
             const r = handlers.fav ? handlers.fav(it, rk) : null;
