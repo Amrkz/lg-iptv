@@ -54,6 +54,7 @@ const UI = (() => {
       count++;
       const row = document.createElement('div');
       row.className = 'row';
+      row.dataset.cat = String(cat.category_id || '');
       const h3 = document.createElement('h3');
       const nm = document.createElement('span');
       nm.dir = 'auto'; // Arabic reads right-to-left, the heading stays on the left gutter
@@ -77,6 +78,8 @@ const UI = (() => {
         const card = document.createElement('div');
         card.className = 'card' + (it.cat ? ' chip' : '') + (!it.cat && (rk === 'movies' || rk === 'series') ? ' poster' : '');
         card.tabIndex = 0;
+        card._item = it; // kept so a later refresh can redraw the star and progress bar in place
+        card._rk = rk;
         const name = it.name || it.title || '';
         const src = safeUrl(it.icon || it.stream_icon || it.cover);
         if (src) {
@@ -169,6 +172,31 @@ const UI = (() => {
     });
     if (!count) setMessage(container, tr('Nothing here yet.'));
     lazyImages(container);
+  }
+
+  // Redraw the favourite star and the progress bar of every card already on screen,
+  // without rebuilding the rows (after the player closes, for example).
+  function refreshCards(container, handlers) {
+    const cards = container.querySelectorAll('.card');
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i], it = card._item, rk = card._rk;
+      if (!it) continue;
+      const star = card.querySelector('.star');
+      if (star && handlers.isFav) star.style.display = handlers.isFav(it, rk) ? 'block' : 'none';
+      const pct = handlers.progress ? handlers.progress(it, rk) : 0;
+      let bar = card.querySelector('.prog');
+      if (pct > 0) {
+        if (!bar) {
+          bar = document.createElement('div');
+          bar.className = 'prog';
+          bar.appendChild(document.createElement('i'));
+          card.appendChild(bar);
+        }
+        bar.firstChild.style.width = Math.min(100, Math.round(pct * 100)) + '%';
+      } else if (bar) {
+        card.removeChild(bar);
+      }
+    }
   }
 
   // Pictures start loading only when their card is near the screen, and only a few at a time:
@@ -392,6 +420,6 @@ const UI = (() => {
     if (window.Settings && Settings.syncFrost) Settings.syncFrost();
   }
 
-  return { showScreen, renderRows, lazyImages, setHero, enrichHero, showSearch, clearHero, setMessage, safeUrl, $, $$ };
+  return { showScreen, renderRows, refreshCards, lazyImages, setHero, enrichHero, showSearch, clearHero, setMessage, safeUrl, $, $$ };
 })();
 window.UI = UI;
