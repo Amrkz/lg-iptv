@@ -40,8 +40,34 @@ const Settings = (() => {
     const v = API.pref('set_' + key);
     return (v === null || v === undefined) ? DEF[key] : v;
   }
+  function canonicalSubSize(v) {
+    const s = String(v == null ? '' : v).toLowerCase();
+    if (s === 's' || s === 'small') return 's';
+    if (s === 'm' || s === 'medium') return 'm';
+    if (s === 'l' || s === 'large') return 'l';
+    return '';
+  }
+  function currentSubSize() {
+    const raw = API.pref('set_subSize');
+    if (raw !== null && raw !== undefined) return canonicalSubSize(raw);
+    return canonicalSubSize((API.pref('subStyle') || {}).size);
+  }
+  function subSizeLabel(id) {
+    if (id === 's') return tr('Small');
+    if (id === 'm') return tr('Medium');
+    if (id === 'l') return tr('Large');
+    return tr('Normal');
+  }
+  function currentAspect() {
+    return API.pref('aspect') || get('aspect') || 'fit';
+  }
+  function aspectLabel(id) {
+    const map = { fit: 'Fit', fill: 'Fill', zoom: 'Zoom', stretch: 'Stretch', '43': '4:3' };
+    return tr(map[id] || 'Fit');
+  }
   function set(key, val) {
     if (key === 'pin') { setPin(val); apply(key, val); return val; }
+    if (key === 'subSize') val = canonicalSubSize(val);
     API.pref('set_' + key, val);
     apply(key, val);
     return val;
@@ -206,7 +232,7 @@ const Settings = (() => {
     if (key === 'subLang') API.pref('subLang', val || '');
     if (key === 'subSize' || key === 'subBg') {
       const st = Object.assign({}, API.pref('subStyle') || {}, {
-        size: key === 'subSize' ? val : get('subSize'),
+        size: key === 'subSize' ? canonicalSubSize(val) : currentSubSize(),
         bg: key === 'subBg' ? val : get('subBg')
       });
       API.pref('subStyle', st);
@@ -214,12 +240,16 @@ const Settings = (() => {
   }
 
   function applyAll() {
+    // Read the player copies first. apply() below writes the settings copies
+    // and would otherwise wipe a size the viewer picked in the player.
+    const priorAspect = API.pref('aspect');
+    const priorStyle = API.pref('subStyle') || {};
     Object.keys(DEF).forEach(k => apply(k, get(k)));
-    // sync from older prefs once
-    const aspect = API.pref('aspect'); if (aspect && get('aspect') === DEF.aspect) set('aspect', aspect);
-    const st = API.pref('subStyle') || {};
-    if (st.size && get('subSize') === DEF.subSize) set('subSize', st.size);
-    if (st.bg && get('subBg') === DEF.subBg) set('subBg', !!st.bg);
+    // Copy a choice made in the player only when Settings has never stored one.
+    // An explicit "Normal" / "Fit" / Off must not be overwritten on the next start.
+    if (priorAspect && API.pref('set_aspect') == null) set('aspect', priorAspect);
+    if (priorStyle.size && API.pref('set_subSize') == null) set('subSize', priorStyle.size);
+    if (priorStyle.bg && API.pref('set_subBg') == null) set('subBg', true);
   }
 
   function stripUrlSecrets(url) {
@@ -381,7 +411,7 @@ const Settings = (() => {
       ok = sameHash(PinHash.hashPin(digits, String(API.pref('set_pinSalt') || '')), String(API.pref('set_pinHash') || ''));
     } else {
       const legacy = String(API.pref('set_pin') || '');
-      ok = /^\d{4}$/.test(legacy) ? digits === legacy : true;
+      ok = /^\d{4}$/.test(legacy) ? digits === legacy : false; // the lock is on, but no PIN is stored: stay shut
     }
     const st = pinFailState();
     if (ok) {
@@ -396,7 +426,7 @@ const Settings = (() => {
 
   // Names a viewer would call adult. A word boundary (\b) cannot sit after "+", so "18+" never matched before.
   const ADULT_EN = /(^|[^a-z0-9])(adults?(?!\s+swim)|xxx|porn\w*|nsfw|erotic\w*|hentai|playboy|18\s*\+|\+\s*18|18\s*plus)(?![a-z0-9])/i;
-  const ADULT_AR = /(\u0627\u0628\u0627\u062d\u064a|\u0625\u0628\u0627\u062d\u064a|\u0644\u0644\u0643\u0628\u0627\u0631)/;
+  const ADULT_AR = /(\u0627\u0628\u0627\u062d\u064a|\u0625\u0628\u0627\u062d\u064a|\u0644\u0644\u0643\u0628\u0627\u0631|\u0644\u0644\u0628\u0627\u0644\u063a\u064a\u0646)/;
   function isAdultName(name) {
     const n = String(name || '');
     return !!n && (ADULT_EN.test(n) || ADULT_AR.test(n));
@@ -463,7 +493,7 @@ const Settings = (() => {
     map.player = [
       item(tr('Live buffer'), tr('{n} seconds', { n: get('liveBuffer') }), 'live-buffer'),
       item(tr('Movie buffer'), tr('{n} seconds', { n: get('vodBuffer') }), 'vod-buffer'),
-      item(tr('Picture size'), tr(String(get('aspect') || 'fit')), 'aspect'),
+      item(tr('Picture size'), aspectLabel(currentAspect()), 'aspect'),
       item(tr('Auto-play next episode'), onOff(get('autoNext')), 'auto-next'),
       item(tr('Resume playback'), onOff(get('resume')), 'resume')
     ];
@@ -471,9 +501,9 @@ const Settings = (() => {
 
     // 4. Subtitles & audio
     map.tracks = [
-      item(tr('Preferred audio'), get('audioLang') || tr('Default'), 'audio-lang'),
-      item(tr('Preferred subtitles'), get('subLang') || tr('Default'), 'sub-lang'),
-      item(tr('Subtitle size'), get('subSize') || tr('Normal'), 'sub-size'),
+      item(tr('Preferred audio'), API.pref('audioLang') || get('audioLang') || tr('Default'), 'audio-lang'),
+      item(tr('Preferred subtitles'), API.pref('subLang') || get('subLang') || tr('Default'), 'sub-lang'),
+      item(tr('Subtitle size'), subSizeLabel(currentSubSize()), 'sub-size'),
       item(tr('Subtitle background'), onOff(get('subBg')), 'sub-bg')
     ];
     cats.push({ category_id: 'tracks', category_name: tr('Subtitles & audio'), kind: 'settings', limit: 10 });
@@ -562,6 +592,7 @@ const Settings = (() => {
 
   return {
     VERSION, DEF, THEMES, get, set, all, applyAll, build, cycle, toggle,
+    canonicalSubSize, currentSubSize, subSizeLabel, currentAspect, aspectLabel,
     exportBackup, importBackup, resetAll, clearCache,
     getProfiles, saveProfiles, rememberProfile, currentProfileId, setCurrentProfileId,
     pinOk, pinGuarded, pinLockLeft, catLocked, isAdultName, entryLocked, hlsBufferOpts,

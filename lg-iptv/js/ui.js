@@ -32,18 +32,28 @@ const UI = (() => {
     firstFocus(name);
   }
 
-  // action (optional): { label, run, focus } adds one button under the text, e.g. "Try again".
+  // kind: 'empty' | 'loading' | 'error'. keep: add the note under what is already on screen.
+  // action (optional, in place of kind): { label, run, focus } adds one button under the text, e.g. "Try again".
   // With focus, the button takes the cursor (the card that had it is gone).
-  function setMessage(container, text, action) {
-    container.innerHTML = '';
+  function setMessage(container, text, kind, keep) {
+    let action = null;
+    if (kind && typeof kind === 'object') { action = kind; kind = action.kind || 'error'; keep = false; }
+    if (!keep) container.innerHTML = '';
+    const k = kind || 'empty';
     const d = document.createElement('div');
-    d.className = 'empty';
-    if (!action) { d.textContent = text; container.appendChild(d); return null; }
+    d.className = 'empty empty-' + k;
+    d.dir = 'auto';
+    d.setAttribute('role', k === 'error' ? 'alert' : 'status');
+    const mark = document.createElement('span');
+    mark.className = 'empty-mark';
+    mark.setAttribute('aria-hidden', 'true');
+    const p = document.createElement('p');
+    p.className = 'empty-text';
+    p.textContent = text;
+    d.appendChild(mark);
+    d.appendChild(p);
+    if (!action) { container.appendChild(d); return null; }
     d.classList.add('has-action');
-    const t = document.createElement('span');
-    t.textContent = text;
-    t.dir = 'auto';
-    d.appendChild(t);
     const b = document.createElement('button');
     b.className = 'btn primary empty-action';
     b.textContent = action.label;
@@ -196,7 +206,7 @@ const UI = (() => {
       row.appendChild(itemsEl);
       container.appendChild(row);
     });
-    if (!count && !append) setMessage(container, tr('Nothing here yet.'));
+    if (!count && !append) setMessage(container, tr('Nothing here yet.'), 'empty');
     lazyImages(container);
     scheduleFill(container);
   }

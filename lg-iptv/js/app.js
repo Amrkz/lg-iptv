@@ -113,6 +113,7 @@ const App = (() => {
   function episodesFromInfo(series, info) {
     const adult = isAdultItem(series, 'series') || undefined;
     const c = API.getConfig();
+    if (!c || !c.server || c.user == null || c.pass == null) return { cats: [], map: {}, flat: [] };
     const u = encodeURIComponent(c.user), p = encodeURIComponent(c.pass);
     const eps = (info && info.episodes) || {};
     const cats = [], map = {}, flat = [];
@@ -766,7 +767,7 @@ const App = (() => {
     stopSlideshow();
     slides = [];
     UI.clearHero(hero());
-    UI.setMessage(rows(), tr('Loading…'));
+    UI.setMessage(rows(), tr('Loading…'), 'loading');
 
     return API.getCategories(kind).then(cats => {
       if (id !== loadId) return;
@@ -838,6 +839,23 @@ const App = (() => {
         // paint early once the shelves ready in order include one with titles (a failed first shelf waits)
         if (categories.slice(0, readyRun()).some(hasTitles)) firstPaint();
       };
+      // Settings > Hide empty categories: once the shelves are in, the "All categories" row drops the ones with no titles
+      // (a category that did not load stays reachable). Skipped while the cursor is on that row.
+      const hideEmptyChips = () => {
+        if (!Settings.get('hideEmptyCats') || !itemsByCat.__cats) return;
+        const keep = allCats.filter(c => {
+          const got = itemsByCat[c.category_id];
+          if (!got) return true;
+          const n = typeof got.total === 'number' ? got.total : got.length;
+          return n > 0;
+        });
+        const row = rows().querySelector('.row[data-cat="__cats"]');
+        if (!row || !keep.length || keep.length >= itemsByCat.__cats.length || row.contains(document.activeElement)) return;
+        itemsByCat.__cats = keep.map(c => ({ name: c.category_name, cat: c }));
+        const tmp = document.createElement('div');
+        UI.renderRows(tmp, [{ category_id: '__cats', category_name: tr('All categories'), limit: 1000 }], itemsByCat, kind, handlers, true);
+        if (tmp.firstChild) row.parentNode.replaceChild(tmp.firstChild, row);
+      };
       return Promise.all(categories.map((c, i) =>
         API.getStreams(kind, c.category_id).then(items => {
           items = Array.isArray(items) ? items : [];
@@ -856,9 +874,11 @@ const App = (() => {
         if (!drawn) {
           if (categories.length && failures.length === categories.length) throw failures[0];
           firstPaint();
+          hideEmptyChips();
           return;
         }
         appendReady();
+        hideEmptyChips();
         // the slideshow picks from every shelf once all are in, without restarting the slide on screen
         if (slides.length < 2) setSlides(categories, itemsByCat, kind);
         else { slides = pickSlides(categories, itemsByCat); if (slideIdx >= slides.length) slideIdx = 0; }
@@ -883,7 +903,7 @@ const App = (() => {
     view = 'category';
     stopSlideshow();
     UI.clearHero(hero());
-    UI.setMessage(rows(), tr('Loading…'));
+    UI.setMessage(rows(), tr('Loading…'), 'loading');
     API.getStreams(kind, cat.category_id).then(items => {
       if (id !== loadId) return;
       items = Array.isArray(items) ? items : [];
@@ -961,7 +981,7 @@ const App = (() => {
     const id = ++loadId;
     openedName = series.name || series.title || '';
     view = 'episodes';
-    UI.setMessage(rows(), tr('Loading episodes…'));
+    UI.setMessage(rows(), tr('Loading episodes…'), 'loading');
     UI.setHero(hero(), series, 'series');
     API.getSeriesInfo(series.series_id).then(info => {
       if (id !== loadId) return;
@@ -1022,6 +1042,8 @@ const App = (() => {
       input.type = 'password';
       input.setAttribute('inputmode', 'numeric');
       input.setAttribute('autocomplete', 'off');
+      input.setAttribute('maxlength', '4');
+      input.dir = 'ltr';
     }
     box.appendChild(input);
     const ok = document.createElement('button');
@@ -1046,11 +1068,25 @@ const App = (() => {
     const refresh = () => showSettings(true);
     if (a === 'live-buffer') { Settings.cycle('liveBuffer', [30, 45, 60, 90, 120]); refresh(); return; }
     if (a === 'vod-buffer') { Settings.cycle('vodBuffer', [15, 30, 45, 60]); refresh(); return; }
-    if (a === 'aspect') { Settings.cycle('aspect', ['fit', 'fill', 'zoom', 'stretch', '43']); refresh(); return; }
+    if (a === 'aspect') {
+      const order = ['fit', 'fill', 'zoom', 'stretch', '43'];
+      const cur = Settings.currentAspect();
+      const i = order.indexOf(cur);
+      Settings.set('aspect', order[((i < 0 ? 0 : i) + 1) % order.length]);
+      refresh();
+      return;
+    }
     if (a === 'auto-next') { Settings.toggle('autoNext'); refresh(); return; }
     if (a === 'resume') { Settings.toggle('resume'); refresh(); return; }
     if (a === 'sub-bg') { Settings.toggle('subBg'); refresh(); return; }
-    if (a === 'sub-size') { Settings.cycle('subSize', ['', 'large', 'small']); refresh(); return; }
+    if (a === 'sub-size') {
+      const order = ['', 's', 'm', 'l'];
+      const cur = Settings.currentSubSize();
+      const i = order.indexOf(cur);
+      Settings.set('subSize', order[((i < 0 ? 0 : i) + 1) % order.length]);
+      refresh();
+      return;
+    }
     if (a === 'audio-lang') {
       promptValue(tr('Preferred audio'), tr('Language code, for example en or ar. Leave blank for default.'), Settings.get('audioLang') || '', v => { Settings.set('audioLang', String(v || '').trim()); refresh(); });
       return;
@@ -1131,7 +1167,7 @@ const App = (() => {
     }
     if (a === 'refresh') {
       API.clearLists();
-      UI.setMessage(rows(), tr('Loading…'));
+      UI.setMessage(rows(), tr('Loading…'), 'loading');
       API.ensureLoaded().then(() => { toastHome(tr('Playlist refreshed')); openSection('movies', true); })
         .catch(e => openConfirm(tr('Playlists & accounts'), tr('Could not load: {msg}', { msg: e && e.message ? e.message : e }), [{ label: tr('OK'), primary: true }]));
       return;
@@ -1149,7 +1185,7 @@ const App = (() => {
     }
     if (a === 'profile-switch' && item._profile) {
       const p = item._profile;
-      UI.setMessage(rows(), tr('Signing in…'));
+      UI.setMessage(rows(), tr('Signing in…'), 'loading');
       const go = p.type === 'xtream'
         ? API.xtreamLogin(p.server, p.user, p.pass)
         : API.m3uLogin(p.m3u);
@@ -1225,9 +1261,8 @@ const App = (() => {
       }
       if (!active.length && !done.length) {
         slides = [];
-        UI.setMessage(rows(), tr('No downloads yet. Open a movie or episode and choose Download.'));
-        // still show storage row
         render(cats, map, 'dl');
+        UI.setMessage(rows(), tr('No downloads yet. Open a movie or episode and choose Download.'), 'empty', true);
         return;
       }
       // action chips under in-progress
@@ -1252,7 +1287,7 @@ const App = (() => {
         if (el) el.focus();
       }
     };
-    UI.setMessage(rows(), tr('Loading…'));
+    UI.setMessage(rows(), tr('Loading…'), 'loading');
     if (window.Downloads) Downloads.refresh().then(paint, paint);
     else paint();
   }
@@ -1331,7 +1366,7 @@ const App = (() => {
     if (!cats.length) {
       slides = [];
       hideRecentTabs();
-      UI.setMessage(rows(), tr('Nothing to resume yet. Movies and episodes you start, and channels you watch, will show up here.'));
+      UI.setMessage(rows(), tr('Nothing to resume yet. Movies and episodes you start, and channels you watch, will show up here.'), 'empty');
       return;
     }
     // vertical tabs: one department at a time
@@ -1521,7 +1556,13 @@ const App = (() => {
         return true;
       }
       const into = I18n.rtl ? 'LEFT' : 'RIGHT';
-      if (dir === into) { focusAt(list[0], 0, 0); return true; }
+      if (dir === into) {
+        const line = linesIn(list[0])[0];
+        // In Arabic the tabs sit on the right, so enter on the card nearest them.
+        const col = I18n.rtl ? Math.max(0, line.cards.length - 1) : 0;
+        focusAt(list[0], 0, col);
+        return true;
+      }
       return true;
     }
     if (a.id === 'search-input') {
@@ -1542,8 +1583,10 @@ const App = (() => {
       if (ni >= 0 && ni < cards.length) {
         here.row._last = ni;
         place(cards[ni]);
-      } else if (ni < 0 && currentKind === 'recent' && document.querySelector('#rtabs.on')) {
-        focusRecentTab();
+      } else if (currentKind === 'recent' && document.querySelector('#rtabs.on')) {
+        // Tabs are on the left in English and on the right in Arabic.
+        const towardTabs = I18n.rtl ? ni >= cards.length : ni < 0;
+        if (towardTabs) focusRecentTab();
       }
       return true; // one icon only — never leak into the next line
     }
@@ -1637,7 +1680,7 @@ const App = (() => {
     setActiveNav('search');
     stopSlideshow();
     clearTimeout(heroTimer);
-    UI.setMessage(rows(), SEARCH_HINT);
+    UI.setMessage(rows(), SEARCH_HINT, 'empty');
     const input = UI.showSearch(hero(), recentSearches(), q => { input.value = q; go(); }); // a recent search chip runs it again
     if (lastQuery) input.value = lastQuery; // coming back to Search keeps the last words
     let lastRun = '';
@@ -1690,7 +1733,7 @@ const App = (() => {
     lastQuery = q;
     try { API.pref('searchQ', q); } catch (e) {}
     const seq = ++searchSeq;
-    if (q.length < 2) { UI.setMessage(rows(), SEARCH_HINT); return; }
+    if (q.length < 2) { UI.setMessage(rows(), SEARCH_HINT, 'empty'); return; }
     const box = rows();
     box.innerHTML = '';
     box.scrollTop = 0;
@@ -2077,7 +2120,7 @@ const App = (() => {
   if (API.getConfig()) {
     UI.showScreen('home');
     setActiveNav(startSection()); // the menu shows the right tab while the list loads
-    UI.setMessage(rows(), tr('Loading…'));
+    UI.setMessage(rows(), tr('Loading…'), 'loading');
     // stay signed in: if the server or network is slow (TV just woke up), keep retrying instead of logging out
     let tries = 0;
     const restoring = API.getConfig(); // a logout or a new login ends this loop (it would otherwise reopen a section later)
@@ -2086,7 +2129,7 @@ const App = (() => {
       API.ensureLoaded().then(() => { if (API.getConfig() === restoring) return landing(); }).catch(e => {
         if (API.getConfig() !== restoring) return;
         tries++;
-        UI.setMessage(rows(), ((e && e.message) || tr('Could not restore session')) + '  \u2014  ' + tr('Retrying…'));
+        UI.setMessage(rows(), ((e && e.message) || tr('Could not restore session')) + '  \u2014  ' + tr('Retrying…'), 'error');
         setTimeout(restore, Math.min(30000, 3000 * tries));
       });
     })();
