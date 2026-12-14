@@ -578,6 +578,11 @@ html[dir="rtl"] .touchback svg { transform: scaleX(-1); }
 .search-status { display: flex; align-items: baseline; padding: 14px var(--gutter) 18px; color: var(--text-3); font: 700 26px var(--ui); }
 .search-status b { margin-inline-end: 18px; font: 900 40px/1.2 var(--display); text-transform: uppercase; letter-spacing: 0.02em; color: var(--text-2, #cfcfd6); }
 .search-status.none b { color: var(--text-3); }
+/* "Try again" under an error, and after a search section that failed */
+.empty.has-action { flex-direction: column; }
+.empty.has-action > span { display: block; }
+.btn.empty-action { display: block; width: auto; margin: 32px auto 0; padding: 18px 48px; font-size: 28px; }
+.btn.search-retry { width: auto; margin-inline-start: 24px; padding: 8px 28px; font-size: 22px; }
 
 /* Android app: the native picture is drawn under the page, so the page is see-through while it plays.
    Only the player's own controls, cards and drawers are painted on top. */

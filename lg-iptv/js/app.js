@@ -720,9 +720,18 @@ const App = (() => {
         setSlides(categories, itemsByCat, kind);
       });
     }).catch(e => {
-      if (id === loadId) UI.setMessage(rows(), tr('Could not load: {msg}', { msg: e && e.message ? e.message : e }));
+      if (id === loadId) showError(errText('Could not load: {msg}', e), () => loadCategory(kind));
     });
   }
+
+  // An error on screen with a "Try again" button. The button takes the cursor when the card that had it
+  // was wiped by the message (otherwise the viewer stays on the menu).
+  function showError(text, retry) {
+    const a = document.activeElement;
+    const lost = !a || a === document.body || !document.body.contains(a) || rows().contains(a);
+    UI.setMessage(rows(), text, { label: tr('Try again'), run: retry, focus: lost });
+  }
+  const errText = (fmt, e) => tr(fmt, { msg: e && e.message ? e.message : e });
 
   function showCategory(kind, cat) {
     const id = ++loadId;
@@ -742,7 +751,7 @@ const App = (() => {
       const firstCard = UI.$('.card');
       if (firstCard) firstCard.focus();
     }).catch(e => {
-      if (id === loadId) UI.setMessage(rows(), tr('Could not load: {msg}', { msg: e && e.message ? e.message : e }));
+      if (id === loadId) showError(errText('Could not load: {msg}', e), () => showCategory(kind, cat));
     });
   }
 
@@ -820,7 +829,7 @@ const App = (() => {
       const firstCard = UI.$('.card');
       if (firstCard) firstCard.focus();
     }).catch(e => {
-      if (id === loadId) UI.setMessage(rows(), tr('Could not load episodes: {msg}', { msg: e && e.message ? e.message : e }));
+      if (id === loadId) showError(errText('Could not load episodes: {msg}', e), () => showEpisodes(series));
     });
   }
 
@@ -1108,6 +1117,7 @@ const App = (() => {
       const el = UI.$('.card') || UI.$('.navbtn.active');
       if (el) el.focus();
     }
+    if (!favMap.fav.length) UI.setMessage(rows(), tr('No favorites yet. Press the yellow button on a channel, film or episode to add it here.'));
   }
 
   // ---------- recent: pick up where the viewer left off ----------
@@ -1553,6 +1563,11 @@ const App = (() => {
         if (seq !== searchSeq || view !== 'search') return;
         s.msg.textContent = tr('Search failed: {msg}', { msg: e && e.message ? e.message : e });
         s.st.classList.add('none');
+        const again = document.createElement('button');
+        again.className = 'btn primary search-retry';
+        again.textContent = tr('Try again');
+        again.addEventListener('click', () => runSearch(q, true));
+        s.st.appendChild(again);
         found++; // keep the error on screen instead of "no results"
         done();
       });

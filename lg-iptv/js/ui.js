@@ -32,12 +32,26 @@ const UI = (() => {
     firstFocus(name);
   }
 
-  function setMessage(container, text) {
+  // action (optional): { label, run, focus } adds one button under the text, e.g. "Try again".
+  // With focus, the button takes the cursor (the card that had it is gone).
+  function setMessage(container, text, action) {
     container.innerHTML = '';
     const d = document.createElement('div');
     d.className = 'empty';
-    d.textContent = text;
+    if (!action) { d.textContent = text; container.appendChild(d); return null; }
+    d.classList.add('has-action');
+    const t = document.createElement('span');
+    t.textContent = text;
+    t.dir = 'auto';
+    d.appendChild(t);
+    const b = document.createElement('button');
+    b.className = 'btn primary empty-action';
+    b.textContent = action.label;
+    b.addEventListener('click', () => action.run());
+    d.appendChild(b);
     container.appendChild(d);
+    if (action.focus) { try { b.focus({ preventScroll: true }); } catch (e) { b.focus(); } }
+    return b;
   }
 
   // handlers: { pick(item, kind, rowItems), fav(item, kind) -> bool|null, isFav(item, kind) -> bool, progress(item, kind) -> 0..1 }
