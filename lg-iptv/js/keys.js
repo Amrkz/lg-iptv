@@ -137,6 +137,8 @@ document.addEventListener('keydown', (e) => {
   }
 
   if ((k === KEYS.RED || k === KEYS.GREEN || k === KEYS.BLUE) && window.App && App.onColor && App.onColor(k)) { e.preventDefault(); return; }
+  // Play / Play-Pause on the home screen: the live channel watched last
+  if ((k === KEYS.PLAY || k === KEYS.PLAY_PAUSE) && window.App && App.playLastChannel && App.playLastChannel()) { e.preventDefault(); return; }
 
   const map = { 37: 'LEFT', 38: 'UP', 39: 'RIGHT', 40: 'DOWN' };
   const dir = map[k];

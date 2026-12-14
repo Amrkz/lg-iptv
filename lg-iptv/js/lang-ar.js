@@ -140,6 +140,7 @@ I18n.add('ar', {
 
   // live channels and replay
   'No previous channel': 'لا توجد قناة سابقة',
+  'Last channel': 'آخر قناة',
   'No channel {num}': 'لا توجد قناة {num}',
   'Replay is not available here': 'الإعادة غير متاحة هنا',
   'No programme information for this channel': 'لا تتوفر معلومات البرامج لهذه القناة',
