@@ -154,6 +154,7 @@ const Player = (() => {
   let finishedHandled = false, resumedFrom = 0;
 
   let zapIdx = -1, zapTimer = null, prevItem = null;
+  let quickDrawer = false; // the channel list was opened straight from the picture (OK / Left), not from the controls
   let numBuf = '', numTimer = null, bannerTimer = null, bannerKey = '';
   let epg = [], epgLoadedAt = 0;
   let savedLive = null;                            // live channel to return to from a replay
@@ -1179,7 +1180,7 @@ const Player = (() => {
     applyPicture();
     loadIntro();
     if (ctx.onPlay) { try { ctx.onPlay(item); } catch (e) {} }
-    if (isLive()) loadEpg();
+    if (isLive()) { saveLastLive(item); loadEpg(); }
     start(info.url);
   }
 
@@ -1188,6 +1189,10 @@ const Player = (() => {
     saveProgress();
     ctx = newCtx;
     savedLive = null; prevItem = null; zapIdx = -1; autoChain = 0; lastAdvance = 0;
+    if (isLive()) { // Green (last channel) also works right after a launch: the channel watched last time
+      const last = loadLastLive();
+      if (last && !sameChannel(last, ctx.items[ctx.index])) prevItem = last;
+    }
     hideStill();
     UI.showScreen('player');
     startCurrent();
@@ -1323,13 +1328,41 @@ const Player = (() => {
     }
   }
 
+  // The last live channel is kept per account (never the password), so Green finds it after a restart.
+  function lastLiveAccount() {
+    const c = window.API && API.getConfig ? API.getConfig() : null;
+    return c ? String(c.type === 'm3u' ? (c.url || '') : (c.server || '') + '|' + (c.user || '')) : '';
+  }
+  function saveLastLive(it) {
+    if (!it) return;
+    try { API.pref('lastLive', { acct: lastLiveAccount(), item: { stream_id: it.stream_id, url: it.url, name: it.name, num: it.num } }); } catch (e) {}
+  }
+  function loadLastLive() {
+    try {
+      const v = API.pref('lastLive');
+      return v && v.item && v.acct === lastLiveAccount() ? v.item : null;
+    } catch (e) { return null; }
+  }
+
   function lastChannel() {
     if (!isLive() || !prevItem) { toast(tr('No previous channel')); return; }
     cancelNumber();
     let i = -1;
     ctx.items.forEach((it, k) => { if (sameChannel(it, prevItem)) i = k; });
-    if (i < 0) { toast(tr('No previous channel')); return; }
-    playIndex(i);
+    if (i >= 0) { playIndex(i); return; }
+    // not in this list (another category, or last session's channel): look in all channels
+    const want = prevItem;
+    API.getAll('live').then(all => {
+      if (!isLive() || prevItem !== want) return;
+      let j = -1;
+      all.forEach((it, k) => { if (sameChannel(it, want)) j = k; });
+      if (j < 0) { toast(tr('No previous channel')); return; }
+      const cur = ctx.items[ctx.index];
+      ctx.items = all;
+      ctx.index = Math.max(0, all.findIndex(it => sameChannel(it, cur)));
+      applyMode();
+      playIndex(j);
+    }).catch(() => toast(tr('No previous channel')));
   }
 
   function typeDigit(d) {
@@ -1678,6 +1711,7 @@ const Player = (() => {
   const pctFor = (url) => { const p = API.getProgress(url); return p && p.d ? p.t / p.d : 0; };
 
   function openDrawer(builder, opener) {
+    quickDrawer = false;
     drawerOpener = opener;
     clearTimeout(hideTimer);
     hidePauseCard();
@@ -1690,7 +1724,23 @@ const Player = (() => {
   function closeDrawer(silent) {
     if (!drawerOpen()) return;
     drawerEl.classList.add('hide');
+    const quick = quickDrawer;
+    quickDrawer = false;
+    if (quick) { // opened from the picture: Back goes back to the clean picture, not to the controls
+      const a = document.activeElement;
+      if (a && drawerEl.contains(a)) a.blur();
+      return;
+    }
     if (!silent) showOverlay(drawerOpener && drawerOpener.offsetParent !== null ? drawerOpener : B.play);
+  }
+
+  // OK or Left on a live picture with the controls hidden: the channel list, in one press
+  function openQuickChannels() {
+    if (!isLive() || !ctx || ctx.items.length < 2) return false;
+    hideBanner();
+    openDrawer(buildChannels, B.chans);
+    quickDrawer = true;
+    return true;
   }
 
   function buildEpisodes() {
@@ -1940,6 +1990,7 @@ const Player = (() => {
     const a = document.activeElement;
     if (a === upNextBtn || a === upCreditsBtn || a === skipBtn) { a.click(); return; }
     if (!overlayVisible()) {
+      if (openQuickChannels()) return; // live: OK opens the channel list, like a TV box
       showOverlay(B.play); // first OK opens the controls; it does not pause
       return;
     }
@@ -1985,6 +2036,7 @@ const Player = (() => {
       // the Up Next card has two buttons side by side
       if (upShown && horiz && (a === upNextBtn || a === upCreditsBtn)) { (a === upNextBtn ? upCreditsBtn : upNextBtn).focus(); return; }
       if (horiz && !isLive()) { showOverlay(seekbar); scrubStep(sign); return; } // like Netflix: arrows scrub
+      if (dir === 'LEFT' && openQuickChannels()) return; // live: Left opens the channel list
       if (!horiz && isLive() && ctx.items.length > 1) { zap(dir === 'UP' ? 1 : -1); return; } // like a TV box: up / down change channel
       showOverlay(B.play);
       return;
