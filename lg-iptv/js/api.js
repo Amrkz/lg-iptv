@@ -628,6 +628,30 @@ const API = (() => {
     return out;
   }
 
+  // ---------- removing one history entry ----------
+  // Continue Watching: every saved episode of that series (or that one film) goes
+  function removeProgressGroup(e) {
+    if (!e) return;
+    const k = progressGroupKey(e);
+    const m = progressMap();
+    let changed = false;
+    Object.keys(m).forEach(u => { if (progressGroupKey(m[u]) === k) { delete m[u]; changed = true; } });
+    if (changed) store('prog', m);
+  }
+  // Recently Watched: the entry with that key, series id or address
+  function removeWatched(kind, e) {
+    if (!e) return;
+    const sid = e.series_id != null && e.series_id !== '' ? String(e.series_id) : (e.sid != null && e.sid !== '' ? String(e.sid) : null);
+    const url = e.url || null;
+    const list = getWatched(kind).filter(w => !(
+      (e.key != null && w.key === e.key) ||
+      (sid != null && w.series_id != null && String(w.series_id) === sid) ||
+      (url && (w.url === url || streamUrl(w, 'movies') === url))));
+    store('watched_' + kind, list);
+  }
+  // live Recently watched
+  function removeRecent(key) { store('recent', getRecent().filter(r => r.key !== key)); }
+
   function getFavs() { return load('favs') || []; }
   function toggleFav(item) {
     const favs = getFavs();
@@ -811,6 +835,6 @@ const API = (() => {
   }
   ensureProxy();
 
-  return { forgetLogin, categoryName, getWatched, addWatched, imgUrl, clearLists, norm, getAll, search, searchKind, getShortEpg, getArchiveGuide, catchupUrls, hasArchive, pref, getIntro, setIntro, getVodInfoCached, getRecent, addRecent, progressMap, getProgress, saveProgress, removeProgress, listProgress, listProgressCollapsed, parseServer, getLast, liveAltUrl, xtreamLogin, m3uLogin, ensureLoaded, getConfig, clearConfig, getCategories, getStreams, streamUrl, getSeriesInfo, getVodInfo, getFavs, toggleFav, isFav, proxyUrl, get proxyPort() { return proxyPort; }, get proxyToken() { return proxyToken; }, get proxyError() { return proxyError; } };
+  return { forgetLogin, categoryName, removeProgressGroup, removeWatched, removeRecent, getWatched, addWatched, imgUrl, clearLists, norm, getAll, search, searchKind, getShortEpg, getArchiveGuide, catchupUrls, hasArchive, pref, getIntro, setIntro, getVodInfoCached, getRecent, addRecent, progressMap, getProgress, saveProgress, removeProgress, listProgress, listProgressCollapsed, parseServer, getLast, liveAltUrl, xtreamLogin, m3uLogin, ensureLoaded, getConfig, clearConfig, getCategories, getStreams, streamUrl, getSeriesInfo, getVodInfo, getFavs, toggleFav, isFav, proxyUrl, get proxyPort() { return proxyPort; }, get proxyToken() { return proxyToken; }, get proxyError() { return proxyError; } };
 })();
 window.API = API;
