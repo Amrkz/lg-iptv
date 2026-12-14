@@ -115,7 +115,7 @@ const Player = (() => {
   const BUSY_RETRY_MS = 8000, BUSY_RETRY_MAX = 3, NOT_READY_MAX = 5;
   const STALL_MS = 15000;          // a started stream that does not move this long is reopened
   const RECONNECT_MAX = 3;
-  const ZAP_DELAY = 450;           // channel keys wait this long before opening the stream
+  const ZAP_DELAY = 250;           // channel keys wait this long before opening the stream (was 450; fast presses still open only the last channel)
   const NUMBER_DELAY = 1500;
   const UP_COUNT_MS = 10000;       // Up Next countdown
   const STILL_AFTER = 3;           // episodes that start by themselves before "Are you still watching?"

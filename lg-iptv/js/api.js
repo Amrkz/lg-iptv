@@ -763,7 +763,32 @@ const API = (() => {
       return '127.0.0.1';
     });
   }
+  // The address and the LAN probe are refreshed in the background before they expire, so a channel opened after a pause
+  // does not wait for a bus lookup (up to 2 s) and a probe (up to 1.2 s) first. Also when the app comes back to the front.
+  const HOST_REFRESH = 20000;
+  let refreshTimer = null;
+  function refreshHost(force) {
+    if (!window.PalmServiceBridge || !proxyPort || hostWait) return;
+    const now = Date.now();
+    if (!force && proxyHost && now - hostAt < HOST_TTL - 25000) return; // still fresh for a while
+    if (proxyHost) hostAt = 0; // look again; a play meanwhile shares this lookup, and a failed lookup keeps the old address
+    ensureHost().then(ip => {
+      if (ip && lanOkKey === ip + ':' + proxyPort) lanOkAt = 0; // probe again too
+      return lanHost(ip, proxyPort);
+    }).catch(() => {});
+  }
+  function armHostRefresh() {
+    if (refreshTimer || !window.PalmServiceBridge) return;
+    const tick = () => { refreshTimer = setTimeout(tick, HOST_REFRESH); refreshHost(false); };
+    refreshTimer = setTimeout(tick, HOST_REFRESH);
+    try {
+      if (typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshHost(true); });
+      }
+    } catch (e) {}
+  }
   function proxyUrl(url, lan) {
+    armHostRefresh();
     const retarget = (proxied) => {
       if (!lan || !proxied) return Promise.resolve(proxied);
       const m = proxied.match(/^http:\/\/[^/:]+:(\d+)\//);
