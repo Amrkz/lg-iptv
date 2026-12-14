@@ -95,6 +95,9 @@ nav .navbtn + .navbtn { margin-left: 8px; }
 .dot.red { background: #ff4d5a; }
 .dot.green { background: #3ddc84; }
 .dot.blue { background: #4da3ff; }
+/* the Play key: a CSS triangle, so no font fallback is needed for a symbol glyph */
+.key-play { display: inline-block; width: 0; height: 0; margin: 0 10px 0 28px; border-style: solid; border-width: 7px 0 7px 12px; border-color: transparent transparent transparent currentColor; }
+html[dir="rtl"] .key-play { margin: 0 28px 0 10px; }
 
 .hero { position: absolute; z-index: 0; top: 0; left: 0; right: 0; height: 720px; overflow: hidden;
   background: radial-gradient(900px 520px at 80% 22%, rgba(229, 9, 20, 0.22), rgba(229, 9, 20, 0) 65%), var(--ink); }

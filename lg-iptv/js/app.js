@@ -1771,6 +1771,22 @@ const App = (() => {
     });
   }
 
+  // Play on the home screen: straight back to the live channel watched last, from any section
+  function playLastChannel() {
+    if (!homeVisible() || pickerOpen || confirmOpen || themeOpen) return false;
+    const last = API.getRecent()[0];
+    if (!last) return false;
+    const same = (a, b) => String(a.stream_id || a.url) === String(b.stream_id || b.url);
+    const id = ++loadId;
+    API.getAll('live').then(all => {
+      if (id !== loadId || !homeVisible()) return;
+      const hit = all.filter(it => same(it, last))[0];
+      if (hit) pick(hit, 'live', all); // channel up / down then move through all channels
+      else pick(last, 'live', API.getRecent());
+    }).catch(() => { if (id === loadId && homeVisible()) pick(last, 'live', API.getRecent()); });
+    return true;
+  }
+
   // colour buttons: red = search, green = favorites, blue = next section
   function onColor(k) {
     if (!homeVisible() || pickerOpen || confirmOpen || themeOpen) return false;
@@ -2020,6 +2036,6 @@ const App = (() => {
     setInterval(() => { const want = canGoBack(); if (btn.classList.contains('hidden') === want) btn.classList.toggle('hidden', !want); }, 400);
   })();
 
-  return { onBack, onArrow, onColor, onPlayerClosed, requestDownload, showDownloads, showSettings, canGoBack };
+  return { onBack, onArrow, onColor, onPlayerClosed, requestDownload, showDownloads, showSettings, canGoBack, playLastChannel };
 })();
 window.App = App;
