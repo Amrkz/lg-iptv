@@ -678,6 +678,7 @@ const App = (() => {
   }
 
   function pick(item, kind, list) {
+    if (view === 'search' && lastQuery) saveSearch(lastQuery); // a result was opened: the words were worth keeping
     if (item && item._bento) { openSection(item._bento, true); return; }
     if (item._set) { handleSetting(item); return; }
     if (item.cat && Settings.catLocked(item.cat.category_name || item.name)) {
@@ -1251,6 +1252,17 @@ const App = (() => {
     if (nb) nb.focus();
   }
 
+  // recent-search chips sit in one line between the search field and the results
+  const firstChip = () => UI.$('#search-recent .qchip');
+  function chipArrow(a, dir, list) {
+    const chips = Array.from(document.querySelectorAll('#search-recent .qchip'));
+    const i = chips.indexOf(a);
+    if (dir === 'LEFT' || dir === 'RIGHT') { const n = chips[i + (dir === 'RIGHT' ? 1 : -1)]; if (n) n.focus(); return true; } // the hero stays left-to-right in Arabic too
+    if (dir === 'UP') { const s = UI.$('#search-input'); if (s) s.focus(); return true; }
+    if (list.length) focusAt(list[0], 0, 0);
+    return true;
+  }
+
   function onArrow(dir) {
     if (!homeVisible()) return false;
     if (themeOpen) { spatialNav(dir, UI.$('#theme-picker')); return true; }
@@ -1259,6 +1271,8 @@ const App = (() => {
     const a = document.activeElement;
     const list = railRows();
     if (!a || !a.classList) return false;
+    if (a.classList && a.classList.contains('qchip')) return chipArrow(a, dir, list);
+    if (!list.length && a.id === 'search-input' && dir === 'DOWN' && firstChip()) { firstChip().focus(); return true; }
     if (!list.length) { if (a.id === 'search-input' && dir === 'UP') { focusNav(); return true; } return false; }
 
     if (a.classList.contains('navbtn')) {
@@ -1286,6 +1300,7 @@ const App = (() => {
       return true;
     }
     if (a.id === 'search-input') {
+      if (dir === 'DOWN' && firstChip()) { firstChip().focus(); return true; }
       if (dir === 'DOWN') { focusAt(list[0], 0, 0); return true; }
       if (dir === 'UP') { focusNav(); return true; }
       return false;
@@ -1376,12 +1391,13 @@ const App = (() => {
     stopSlideshow();
     clearTimeout(heroTimer);
     UI.setMessage(rows(), SEARCH_HINT);
-    const input = UI.showSearch(hero());
+    const input = UI.showSearch(hero(), recentSearches(), q => { input.value = q; go(); }); // a recent search chip runs it again
     if (lastQuery) input.value = lastQuery; // coming back to Search keeps the last words
     let lastRun = '';
     const go = () => { // Enter / OK / the keyboard's Search key: search now, then put the cursor on the first result
       clearTimeout(searchTimer);
       lastRun = input.value.trim();
+      saveSearch(lastRun);
       runSearch(input.value, true);
       if (document.documentElement.classList.contains('touch') && input.blur) input.blur(); // put the phone keyboard away
     };
@@ -1403,6 +1419,20 @@ const App = (() => {
 
   let lastQuery = '';
   try { lastQuery = API.pref('searchQ') || ''; } catch (e) {} // the last words survive a restart
+
+  // the last 5 searches the viewer ran (Enter / OK, a chip, or opening a result), newest first.
+  // Retyping on a TV keyboard is slow, so they come back as chips under the field.
+  const MAX_RECENT_SEARCHES = 5;
+  function recentSearches() {
+    try { const v = API.pref('searchHist'); return Array.isArray(v) ? v.filter(s => typeof s === 'string' && s).slice(0, MAX_RECENT_SEARCHES) : []; } catch (e) { return []; }
+  }
+  function saveSearch(q) {
+    q = String(q || '').trim();
+    if (q.length < 2) return;
+    const low = q.toLowerCase();
+    const list = [q].concat(recentSearches().filter(s => s.toLowerCase() !== low)).slice(0, MAX_RECENT_SEARCHES);
+    try { API.pref('searchHist', list); } catch (e) {}
+  }
   const SEARCH_KINDS = [['live', 'Live'], ['movies', 'Movies'], ['series', 'Series']];
   const SEARCH_EMPTY = { live: 'No live channels match.', movies: 'No movies match.', series: 'No series match.' };
 

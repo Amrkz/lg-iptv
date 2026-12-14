@@ -44,6 +44,7 @@ I18n.add('ar', {
 
   // recent and history
   'Recently watched': 'شوهدت مؤخرًا',
+  'Recent searches': 'عمليات البحث الأخيرة',
   'Recently Watched': 'شوهد مؤخرًا',
   'Recently Watched Movies': 'أفلام شوهدت مؤخرًا',
   'Recently Watched Series': 'مسلسلات شوهدت مؤخرًا',
