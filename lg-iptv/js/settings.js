@@ -508,13 +508,22 @@ const Settings = (() => {
     cats.push({ category_id: 'storage', category_name: tr('Downloads & storage'), kind: 'settings', limit: 10 });
 
     // 8. Remote help
+    // the card's second line is cut short on a TV card, so the hero above shows the whole sentence on focus
+    const help = (name, sub) => item(name, sub, 'noop', { plot: sub });
     map.remote = [
-      item(tr('Arrow keys'), tr('Move between rows and cards'), 'noop'),
-      item(tr('OK'), tr('Open or play'), 'noop'),
-      item(tr('Back'), tr('Go up one level'), 'noop'),
-      item(tr('Red / Green / Yellow / Blue'), tr('Search · Favorites · Favorite · Next section'), 'noop')
+      help(tr('Arrow keys'), tr('Move between rows and cards')),
+      help(tr('OK'), tr('Open or play')),
+      help(tr('Back'), tr('Go up one level')),
+      help(tr('Red / Green / Yellow / Blue'), tr('Search · Favorites · Add the focused card to favorites · Next section')),
+      help(tr('Live TV: Up / Down or CH+ / CH−'), tr('Next or previous channel')),
+      help(tr('Live TV: number keys'), tr('Type a channel number; it opens after a moment, or press OK')),
+      help(tr('Info'), tr('Show or hide what is on now and next')),
+      help(tr('Guide'), tr('Replay guide, on channels with catch-up')),
+      help(tr('Play / Pause · ◀◀ / ▶▶'), tr('Pause, or jump 10 s. On live TV ◀◀ starts the programme over')),
+      help(tr('While watching: Red / Green / Yellow / Blue'), tr('Audio & subtitles · Last channel · Favorite · Picture size')),
+      help(tr('Magic Remote pointer'), tr('Point and click; moving it shows the player controls'))
     ];
-    cats.push({ category_id: 'remote', category_name: tr('Remote & keys'), kind: 'settings', limit: 10 });
+    cats.push({ category_id: 'remote', category_name: tr('Remote & keys'), kind: 'settings', limit: 20 });
 
     // 9. Backup / reset / about
     map.backup = [
