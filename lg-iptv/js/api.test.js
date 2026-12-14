@@ -91,6 +91,26 @@ function xtreamEnv(handler, extra) {
   return env;
 }
 
+// ---- history: removing one entry ----
+test('history: removing one Continue Watching series drops all its episodes; watched and recent remove one entry', function () {
+  var env = xtreamEnv(function () { return Promise.resolve(resp({})); });
+  var API = env.API;
+  API.saveProgress({ url: 'http://h/series/u/p/1.mp4', name: 'Dark', kind: 'series', sid: 7, sname: 'Dark', t: 100, d: 3000 });
+  API.saveProgress({ url: 'http://h/series/u/p/2.mp4', name: 'Dark', kind: 'series', sid: 7, sname: 'Dark', t: 200, d: 3000 });
+  API.saveProgress({ url: 'http://h/movie/u/p/9.mp4', name: 'Heat', kind: 'movies', t: 300, d: 6000 });
+  API.removeProgressGroup({ url: 'http://h/series/u/p/2.mp4', kind: 'series', sid: 7 });
+  assert.strictEqual(API.listProgress().map(function (e) { return e.name; }).join(','), 'Heat');
+  API.addWatched('series', { key: 's7', series_id: 7, name: 'Dark' });
+  API.addWatched('series', { key: 's8', series_id: 8, name: 'Ozark' });
+  API.removeWatched('series', { series_id: 7 });
+  assert.strictEqual(API.getWatched('series').map(function (w) { return w.key; }).join(','), 's8');
+  API.removeWatched('series', {}); // nothing to match: nothing goes
+  assert.strictEqual(API.getWatched('series').length, 1);
+  API.addRecent({ key: '1', name: 'A' }); API.addRecent({ key: '2', name: 'B' });
+  API.removeRecent('1');
+  assert.strictEqual(API.getRecent().map(function (r) { return r.key; }).join(','), '2');
+});
+
 // ---- M3U parsing ----
 test('M3U: names with commas, groups, logos, tvg-id and #EXTGRP', function () {
   var env = loadApi({ fetch: function () { return Promise.resolve(resp('')); } });

@@ -176,6 +176,48 @@ const App = (() => {
     });
   }
 
+  // History cards are tagged, so the yellow button can offer "Remove from this list" on them.
+  // The objects are fresh copies from storage (or new cards), so the tag is never saved.
+  const tagHist = (list, how, kind) => list.map(e => { e._hist = how; e._hk = kind; return e; });
+
+  // yellow on a history card: favourite as before (first, under the cursor), or remove it from the list
+  function historyMenu(item, kind) {
+    const card = document.activeElement;
+    const f = favOf(item, kind);
+    const actions = [];
+    if (f) {
+      actions.push({ label: favKeys[f.key] ? tr('Remove from favorites') : tr('Add to favorites'), primary: true, on: () => {
+        const on = API.toggleFav(f);
+        favKeys[f.key] = !!on;
+        const star = card && card.querySelector ? card.querySelector('.star') : null;
+        if (star) star.style.display = on ? 'block' : 'none';
+      } });
+    }
+    actions.push({ label: tr('Remove from this list'), primary: !f, on: () => removeHistory(item) });
+    actions.push({ label: tr('Cancel') });
+    openConfirm(item.name || item.title || '', tr('Watch history'), actions);
+  }
+
+  function removeHistory(item) {
+    const how = item._hist;
+    if (how === 'prog') {
+      const c = item._cont || item;
+      API.removeProgressGroup(c);
+      // it would only move down to Recently Watched otherwise
+      const series = c.kind === 'series' || (c.sid != null && c.sid !== '');
+      API.removeWatched(series ? 'series' : 'movies', { series_id: c.sid, url: series ? null : c.url });
+    } else if (how === 'watched') {
+      API.removeWatched(item._hk === 'series' ? 'series' : 'movies', item);
+    } else if (how === 'recent') {
+      API.removeRecent(item.key);
+    }
+    if (currentKind === 'recent') { showRecent(true); return; }
+    loadCategory(currentKind).then(() => {
+      const first = railRows()[0];
+      if (first) focusAt(first, 0, 0); else focusNav();
+    });
+  }
+
   // One Continue Watching card: series show the series name/poster and "S2 E5", not every episode.
   function contCard(e) {
     const seriesLike = e.kind === 'series' || (e.sid != null && e.sid !== '');
@@ -546,6 +588,7 @@ const App = (() => {
     },
     pick: (item, kind, list) => pick(item, kind, list),
     fav: (item, kind) => {
+      if (item._hist) { historyMenu(item, kind); return null; }
       const f = favOf(item, kind);
       if (!f) return null;
       const on = API.toggleFav(f);
@@ -606,15 +649,15 @@ const App = (() => {
           shown = [{ category_id: '__cats', category_name: tr('All categories'), limit: 1000 }].concat(categories);
         }
         if (kind === 'live') {
-          const rec = API.getRecent();
+          const rec = tagHist(API.getRecent(), 'recent', 'live');
           if (rec.length) {
             itemsByCat.__recent = rec;
             shown = [{ category_id: '__recent', category_name: tr('Recently watched'), limit: 20 }].concat(shown);
           }
         }
         if (kind === 'movies' || kind === 'series') {
-          const cont = API.listProgressCollapsed(kind).slice(0, 20).map(contCard);
-          const seen = watchedRow(kind, cont);
+          const cont = tagHist(API.listProgressCollapsed(kind).slice(0, 20).map(contCard), 'prog', kind);
+          const seen = tagHist(watchedRow(kind, cont), 'watched', kind);
           if (seen.length) {
             itemsByCat.__rec = seen;
             shown = [{ category_id: '__rec', category_name: tr('Recently Watched'), limit: 20 }].concat(shown);
@@ -1093,11 +1136,11 @@ const App = (() => {
     stopSlideshow();
     UI.clearHero(hero());
     const cats = [], map = {};
-    const contMovies = API.listProgressCollapsed('movies').slice(0, 20).map(contCard);
-    const contSeries = API.listProgressCollapsed('series').slice(0, 20).map(contCard);
-    const movies = contMovies.concat(watchedRow('movies', contMovies));
-    const series = contSeries.concat(watchedRow('series', contSeries));
-    const live = API.getRecent();
+    const contMovies = tagHist(API.listProgressCollapsed('movies').slice(0, 20).map(contCard), 'prog', 'movies');
+    const contSeries = tagHist(API.listProgressCollapsed('series').slice(0, 20).map(contCard), 'prog', 'series');
+    const movies = contMovies.concat(tagHist(watchedRow('movies', contMovies), 'watched', 'movies'));
+    const series = contSeries.concat(tagHist(watchedRow('series', contSeries), 'watched', 'series'));
+    const live = tagHist(API.getRecent(), 'recent', 'live');
     if (live.length) { cats.push({ category_id: '__live', category_name: tr('Live TV'), kind: 'live', limit: 20 }); map.__live = live; }
     if (movies.length) { cats.push({ category_id: '__movies', category_name: tr('Movies'), kind: 'movies', limit: 20 }); map.__movies = movies; }
     if (series.length) { cats.push({ category_id: '__series', category_name: tr('Series'), kind: 'series', limit: 20 }); map.__series = series; }
