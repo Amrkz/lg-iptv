@@ -40,10 +40,6 @@ I18n.add('ar', {
   'Nothing here yet.': 'لا يوجد شيء هنا بعد.',
   'Could not load: {msg}': 'تعذّر التحميل: {msg}',
   'Could not load episodes: {msg}': 'تعذّر تحميل الحلقات: {msg}',
-  'Add to favorites': 'إضافة إلى المفضلة',
-  'Remove from favorites': 'إزالة من المفضلة',
-  'Remove from this list': 'إزالة من هذه القائمة',
-  'Watch history': 'سجل المشاهدة',
   'Choose a version to play': 'اختر نسخة للتشغيل',
 
   // recent and history
@@ -224,6 +220,10 @@ I18n.add('ar', {
   'Save as profile': 'حفظ كملف شخصي',
   'Keep this login in the list': 'الإبقاء على تسجيل الدخول في القائمة',
   'Remove saved profiles': 'إزالة الملفات المحفوظة',
+  'Add to favorites': 'إضافة إلى المفضلة',
+  'Remove from favorites': 'إزالة من المفضلة',
+  'Remove from this list': 'إزالة من هذه القائمة',
+  'Watch history': 'سجل المشاهدة',
   '{n} saved': '{n} محفوظ',
   'Add playlist': 'إضافة قائمة',
   'Sign in with another Xtream or M3U': 'تسجيل الدخول بحساب Xtream أو M3U آخر',
