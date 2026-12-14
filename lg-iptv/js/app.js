@@ -402,10 +402,10 @@ const App = (() => {
   function explainGate(r) {
     if (!r) return tr('Could not start the download.');
     if (r.reason === 'live') return tr('Live TV cannot be downloaded. Live channels keep a larger buffer instead.');
-    if (r.reason === 'nospace' || r.block) return tr('Not enough free space. Need {need}, free {free}.', { need: Downloads.fmtBytes(r.need), free: Downloads.fmtBytes(r.free) });
+    if (r.reason === 'nodir') return tr('Storage is not available on this TV.');
+    if (r.reason === 'nospace') return tr('Not enough free space. Need {need}, free {free}.', { need: Downloads.fmtBytes(r.need), free: Downloads.fmtBytes(r.free) });
     if (r.reason === 'unknown') return tr('File size is unknown. Free space: {free}. Download anyway?', { free: Downloads.fmtBytes(r.free) });
     if (r.reason === 'low') return tr('This would leave less than 1 GB free ({free} free, file {need}). Download anyway?', { free: Downloads.fmtBytes(r.free), need: Downloads.fmtBytes(r.need) });
-    if (r.reason === 'nodir') return tr('Storage is not available on this TV.');
     return tr('Could not start the download.');
   }
 
@@ -439,6 +439,7 @@ const App = (() => {
     const run = (i, force) => {
       if (i >= eps.length) { toastHome(tr('Season queued')); return; }
       const meta = dlMeta(eps[i], 'episode');
+      if (!meta) { run(i + 1, force); return; }
       Downloads.start(meta, force).then(r => {
         if (r && r.block) { openConfirm(tr('Storage warning'), explainGate(r), [{ label: tr('OK'), primary: true }]); return; }
         if (r && r.warn && !force) {
@@ -449,7 +450,7 @@ const App = (() => {
           return;
         }
         run(i + 1, force);
-      });
+      }).catch(() => openConfirm(tr('Downloads'), tr('Could not start the download.'), [{ label: tr('OK'), primary: true }]));
     };
     run(0, false);
   }
@@ -465,8 +466,9 @@ const App = (() => {
 
   // ---------- hero extras: TV guide for channels, details for movies ----------
   function enrich(item, kind) {
-    if (kind === 'live' && item.stream_id) {
-      API.getShortEpg(item.stream_id).then(list => {
+    if (kind === 'live' && (item.stream_id || item.url)) {
+      // the row is passed too: a playlist channel has no stream_id, only its tvg-id (older api.js ignores it)
+      API.getShortEpg(item.stream_id, item).then(list => {
         if (!list.length) return;
         const t = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         const now = list[0], next = list[1];
@@ -576,7 +578,10 @@ const App = (() => {
     return API.getCategories(kind).then(cats => {
       if (id !== loadId) return;
       const allCats = cats && cats.length ? cats : [{ category_id: 'all', category_name: tr('All') }];
-      const categories = allCats.slice(0, MAX_CATS);
+      // a PIN-locked category stays out of the shelves (its titles would show and play without the PIN);
+      // it is still in the "All categories" row and asks for the PIN there
+      const isLocked = (c) => !!(Settings.catLocked && Settings.catLocked(c.category_name));
+      const categories = allCats.filter(c => !isLocked(c)).slice(0, MAX_CATS);
       const itemsByCat = {};
       const failures = [];
       return Promise.all(categories.map(c =>
@@ -593,7 +598,7 @@ const App = (() => {
         }).catch(e => { failures.push(e); itemsByCat[c.category_id] = []; }) // one slow shelf must not blank the screen
       )).then(() => {
         if (id !== loadId) return;
-        if (failures.length === categories.length) throw failures[0];
+        if (categories.length && failures.length === categories.length) throw failures[0];
         let shown = categories;
         if (allCats.length > 1) {
           // first row lists EVERY category, so panels with hundreds of them stay reachable
@@ -676,10 +681,7 @@ const App = (() => {
     if (item && item._bento) { openSection(item._bento, true); return; }
     if (item._set) { handleSetting(item); return; }
     if (item.cat && Settings.catLocked(item.cat.category_name || item.name)) {
-      promptValue(tr('Parental control'), tr('Enter PIN'), '', code => {
-        if (!Settings.pinOk(code)) { openConfirm(tr('Parental control'), tr('Wrong PIN'), [{ label: tr('OK'), primary: true }]); return; }
-        showCategory(currentKind, item.cat);
-      });
+      askPin(() => showCategory(currentKind, item.cat));
       return;
     }
     if (item._dlAction === 'season') { downloadSeason(item._seasonKey, item._seasonEps); return; }
@@ -746,7 +748,28 @@ const App = (() => {
     });
   }
 
-  function promptValue(title, body, initial, onOk) {
+  // Ask for the PIN, then run onOk. A PIN pad that is shut after too many wrong tries says so.
+  function askPin(onOk) {
+    const tooMany = (n) => openConfirm(tr('Parental control'), tr('Too many wrong PINs. Try again in {n} s.', { n: n }), [{ label: tr('OK'), primary: true }]);
+    const left = Settings.pinLockLeft();
+    if (left > 0) { tooMany(left); return; }
+    promptValue(tr('Parental control'), tr('Enter PIN'), '', code => {
+      if (!Settings.pinOk(code)) {
+        const wait = Settings.pinLockLeft();
+        if (wait > 0) tooMany(wait);
+        else openConfirm(tr('Parental control'), tr('Wrong PIN'), [{ label: tr('OK'), primary: true }]);
+        return;
+      }
+      onOk();
+    }, { secret: true });
+  }
+  // Anything that could open the lock (turn it off, change the PIN, reset, import a backup) needs the PIN first.
+  function guarded(fn) {
+    if (Settings.pinGuarded()) askPin(fn);
+    else fn();
+  }
+
+  function promptValue(title, body, initial, onOk, opts) {
     UI.$('#confirm-title').textContent = title || '';
     UI.$('#confirm-body').textContent = body || '';
     const box = UI.$('#confirm-actions');
@@ -757,6 +780,11 @@ const App = (() => {
     input.setAttribute('autocapitalize', 'off');
     input.setAttribute('autocorrect', 'off');
     input.setAttribute('spellcheck', 'false');
+    if (opts && opts.secret) { // a PIN is not shown on the screen
+      input.type = 'password';
+      input.setAttribute('inputmode', 'numeric');
+      input.setAttribute('autocomplete', 'off');
+    }
     box.appendChild(input);
     const ok = document.createElement('button');
     ok.className = 'd-item primary';
@@ -805,20 +833,21 @@ const App = (() => {
           const pin = String(v || '').replace(/\D/g, '').slice(0, 4);
           if (pin.length < 4) { openConfirm(tr('Parental control'), tr('PIN must be 4 digits.'), [{ label: tr('OK'), primary: true }]); return; }
           Settings.set('pin', pin); Settings.set('pinOn', true); refresh();
-        });
+        }, { secret: true });
         return;
       }
-      Settings.toggle('pinOn'); refresh(); return;
+      guarded(() => { Settings.toggle('pinOn'); refresh(); });
+      return;
     }
     if (a === 'pin-set') {
-      promptValue(tr('Change PIN'), tr('Choose a 4-digit PIN.'), '', v => {
+      guarded(() => promptValue(tr('Change PIN'), tr('Choose a 4-digit PIN.'), '', v => {
         const pin = String(v || '').replace(/\D/g, '').slice(0, 4);
         if (pin.length < 4) { openConfirm(tr('Parental control'), tr('PIN must be 4 digits.'), [{ label: tr('OK'), primary: true }]); return; }
         Settings.set('pin', pin); refresh();
-      });
+      }, { secret: true }));
       return;
     }
-    if (a === 'lock-adult') { Settings.toggle('lockAdult'); refresh(); return; }
+    if (a === 'lock-adult') { guarded(() => { Settings.toggle('lockAdult'); refresh(); }); return; }
     if (a === 'language') { const next = I18n.next(); I18n.set(next.id); return; }
     if (a === 'accent') { Settings.cycle('accent', ['red', 'blue', 'green', 'amber', 'purple']); refresh(); return; }
     if (a === 'theme') { openThemePicker(); return; }
@@ -841,19 +870,20 @@ const App = (() => {
       return;
     }
     if (a === 'import') {
-      promptValue(tr('Import settings'), tr('Paste a backup code. Passwords and the PIN are not in it.'), '', v => {
+      guarded(() => promptValue(tr('Import settings'), tr('Paste a backup code. Passwords and the PIN are not in it.'), '', v => {
         const r = Settings.importBackup(v);
         openConfirm(tr('Import settings'), r.ok ? tr('Settings restored. Reloading…') : tr('Backup code is not valid.'), [
           { label: tr('OK'), primary: true, on: () => { if (r.ok) location.reload(); } }
         ]);
-      });
+      }));
       return;
     }
     if (a === 'reset') {
-      openConfirm(tr('Reset settings'), tr('Restore defaults? Playlists and downloads stay.'), [
+      // a reset also forgets the PIN, so with the lock on it asks for the PIN first
+      guarded(() => openConfirm(tr('Reset settings'), tr('Restore defaults? Playlists and downloads stay.'), [
         { label: tr('Reset'), primary: true, on: () => { Settings.resetAll(); toastHome(tr('Settings reset')); refresh(); } },
         { label: tr('Cancel') }
-      ]);
+      ]));
       return;
     }
     if (a === 'about') {
@@ -935,7 +965,7 @@ const App = (() => {
           name: j.name || tr('Download'),
           icon: j.icon,
           sub: j.status === 'running'
-            ? (Math.round((j.bytes / Math.max(1, j.total)) * 100) + '% · ' + Downloads.fmtBytes(j.bytes))
+            ? ((j.total > 0 ? Math.min(100, Math.round((j.bytes / j.total) * 100)) + '% · ' : '') + Downloads.fmtBytes(j.bytes))
             : (j.status === 'paused' ? tr('Paused') : (j.status === 'error' ? tr('Failed') : tr('Queued'))),
           _job: j,
           _dlAction: j.status === 'paused' || j.status === 'error' ? 'resume' : (j.status === 'running' || j.status === 'queued' ? 'pause' : 'noop')
@@ -1639,8 +1669,11 @@ const App = (() => {
     UI.setMessage(rows(), tr('Loading…'));
     // stay signed in: if the server or network is slow (TV just woke up), keep retrying instead of logging out
     let tries = 0;
+    const restoring = API.getConfig(); // a logout or a new login ends this loop (it would otherwise reopen a section later)
     (function restore() {
-      API.ensureLoaded().then(() => landing()).catch(e => {
+      if (API.getConfig() !== restoring) return;
+      API.ensureLoaded().then(() => { if (API.getConfig() === restoring) return landing(); }).catch(e => {
+        if (API.getConfig() !== restoring) return;
         tries++;
         UI.setMessage(rows(), ((e && e.message) || tr('Could not restore session')) + '  \u2014  ' + tr('Retrying…'));
         setTimeout(restore, Math.min(30000, 3000 * tries));
