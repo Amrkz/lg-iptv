@@ -57,7 +57,7 @@ You need the [webOS TV CLI](https://webostv.developer.lge.com/develop/tools/cli-
 ares-setup-device
 
 # Package the app together with its service
-ares-package lg-iptv lg-iptv/service -o .
+ares-package lg-iptv lg-iptv/service -e "*.test.js" -o .   # or: sh tools/package-tv.sh .
 
 # Install and start it
 ares-install --device tv com.amrkz.kayaniptv_1.0.0_all.ipk
