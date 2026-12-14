@@ -696,6 +696,14 @@ const Player = (() => {
     const source = document.createElement('source');
     source.src = url;
     if (mime) source.type = mime;
+    // A <source> that cannot be opened (404, refused, a type the TV does not take) fires 'error' on the <source>
+    // only; the <video> itself gets no error event. Without this the viewer waits for the start timer
+    // (8 s live, 50 s movies) before the next engine or the message.
+    const tk = playToken;
+    source.addEventListener('error', () => {
+      if (tk !== playToken || started || failed || hidden() || !ctx) return;
+      fail();
+    });
     video.autoplay = true;
     video.appendChild(source);
     video.load();
@@ -1076,7 +1084,12 @@ const Player = (() => {
       manifestLoadingTimeOut: 20000,
       fragLoadingTimeOut: 20000,
       xhrSetup: (xhr) => {
+        const tk = playToken;
         xhr.addEventListener('loadend', () => {
+          if (tk !== playToken) return; // a reply that arrives after the channel changed
+          // Once the picture is moving, ordinary 200 replies say nothing about a later failure: remembering one
+          // turned a dropped connection into "the TV cannot decode this stream format".
+          if (started && xhr.status < 400) return;
           let body = '';
           try { if (xhr.status >= 400) body = xhr.responseText || ''; } catch (e) {}
           noteResponse(xhr.status, body);
@@ -1263,11 +1276,11 @@ const Player = (() => {
     bannerEl.classList.remove('hidden');
     clearTimeout(bannerTimer);
     bannerTimer = setTimeout(hideBanner, 4000);
-    const sid = r.live && r.live.streamId;
+    const sid = r.live && (r.live.streamId || (r.live.item && r.live.item.url));
     bannerKey = String(sid || '');
     if (!sid) return;
     const key = bannerKey;
-    API.getShortEpg(sid).then(list => {
+    API.getShortEpg(r.live.streamId, r.live.item).then(list => {
       if (key !== bannerKey || bannerEl.classList.contains('hidden')) return;
       const now = list[0], next = list[1];
       if (now) bnNow.textContent = tr('Now') + '  ' + now.title + '  (' + hhmm(now.start) + '–' + hhmm(now.end) + ')';
@@ -1365,10 +1378,11 @@ const Player = (() => {
   }
 
   function loadEpg() {
-    if (!isLive() || !info || !info.live || !info.live.streamId) { epg = []; renderProgramme(); return Promise.resolve([]); }
+    // a playlist channel has no stream id: its row (tvg-id) finds the guide in the XMLTV source
+    if (!isLive() || !info || !info.live || !(info.live.streamId || (info.live.item && info.live.item.url))) { epg = []; renderProgramme(); return Promise.resolve([]); }
     const mine = info;
     epgLoadedAt = Date.now();
-    return API.getShortEpg(info.live.streamId).then(list => {
+    return API.getShortEpg(info.live.streamId, info.live.item).then(list => {
       if (info !== mine) return list;
       epg = list.filter(e => e.end > Date.now());
       refreshSub();
