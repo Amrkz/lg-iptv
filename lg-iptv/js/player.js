@@ -446,7 +446,9 @@ const Player = (() => {
 
   // ---------- continue watching ----------
   function seriesMeta(i) {
-    return i && i.series ? { sid: i.series.sid, sname: i.series.name, sn: i.series.season, epn: i.series.ep, scover: i.series.cover || '' } : {};
+    const m = i && i.series ? { sid: i.series.sid, sname: i.series.name, sn: i.series.season, epn: i.series.ep, scover: i.series.cover || '' } : {};
+    if (i && i.adult) m.adult = true; // Continue Watching keeps the adult mark, so the lock still covers it
+    return m;
   }
 
   // an episode is done: it leaves Continue Watching and the next episode takes its place
