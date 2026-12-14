@@ -2248,17 +2248,40 @@ const Player = (() => {
   playerEl.addEventListener('pointerup', endDrag);
   playerEl.addEventListener('pointercancel', () => { drag = false; armHide(); });
 
-  // Magic Remote pointer: moving it wakes the controls
-  let lastMove = 0;
-  playerEl.addEventListener('mousemove', () => {
+  // Magic Remote pointer: moving it wakes the controls. The remote is gyro-driven and sends tiny moves
+  // while it rests in a hand, so only a real move (JITTER_PX from the last accepted point) counts.
+  const JITTER_PX = 8;
+  let lastMove = 0, moveX = -1, moveY = -1;
+  playerEl.addEventListener('mousemove', (e) => {
     const now = Date.now();
     if (now - lastMove < 150) return;
+    if (moveX >= 0 && Math.abs(e.clientX - moveX) < JITTER_PX && Math.abs(e.clientY - moveY) < JITTER_PX) return;
+    moveX = e.clientX; moveY = e.clientY;
     lastMove = now;
     idle();
     if (stillOpen || sleepWarnShown) return;
     if (pauseCardShown) { hidePauseCard(); showOverlay(); return; }
     if (!overlayVisible()) showOverlay(); else armHide();
   });
+
+  // Magic Remote wheel: live changes channel (away from you = channel up), a film or episode skips 10 s.
+  // An open drawer keeps the wheel for scrolling its list. One step per notch, however fast it spins.
+  let wheelAt = 0, wheelSum = 0;
+  playerEl.addEventListener('wheel', (e) => {
+    if (hidden() || !ctx || drawerOpen() || stillOpen || sleepWarnShown) return;
+    e.preventDefault();
+    idle();
+    const now = Date.now();
+    if (now - wheelAt < 250) { wheelSum = 0; return; } // the rest of a fast spin
+    wheelSum += e.deltaY; // small trackpad-like deltas add up to one notch
+    if (Math.abs(wheelSum) < 40) return;
+    const sign = wheelSum < 0 ? 1 : -1;
+    wheelSum = 0;
+    wheelAt = now;
+    if (isLive()) { if (ctx.items.length > 1) zap(sign); return; }
+    if (isCatchup()) return;
+    showOverlay(seekbar); scrubStep(sign); commitScrub();
+  }, { passive: false });
 
   video.addEventListener('play', () => { updatePlayIcon(); armHide(); hidePauseCard(); pausedAt = 0; });
   video.addEventListener('pause', () => {

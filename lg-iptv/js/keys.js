@@ -98,8 +98,13 @@ document.addEventListener('webOSRelaunch', () => {
 });
 
 // Arrow keys move one station at a time. A resting pointer must not refocus whatever scrolls underneath it.
-let pointerAim = false;
-document.addEventListener('pointermove', () => { pointerAim = true; }, true);
+let pointerAim = false, aimX = -1, aimY = -1;
+// The Magic Remote shakes a few pixels while it rests in a hand: only a real move hands control back to the pointer.
+document.addEventListener('pointermove', (e) => {
+  if (aimX >= 0 && Math.abs(e.clientX - aimX) < 8 && Math.abs(e.clientY - aimY) < 8) return;
+  aimX = e.clientX; aimY = e.clientY;
+  pointerAim = true;
+}, true);
 document.addEventListener('mousedown', () => { pointerAim = true; }, true);
 window.pointerAiming = () => pointerAim;
 
