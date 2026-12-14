@@ -1,0 +1,385 @@
+// Provider API checks (Xtream / M3U / EPG / helper address). Run: node lg-iptv/js/api.test.js
+// No real provider is used: fetch, the TV helper bridge and the clock are fakes.
+var assert = require('assert');
+var fs = require('fs');
+var path = require('path');
+var vm = require('vm');
+
+var SRC = fs.readFileSync(path.join(__dirname, 'api.js'), 'utf8');
+
+function makeClock() {
+  var c = { now: 1800000000000, seq: 0, timers: [] };
+  c.setTimeout = function (fn, ms) { var id = ++c.seq; c.timers.push({ id: id, at: c.now + (ms || 0), fn: fn }); return id; };
+  c.clearTimeout = function (id) { c.timers = c.timers.filter(function (t) { return t.id !== id; }); };
+  c.tick = function (ms) {
+    var end = c.now + ms;
+    for (;;) {
+      var due = c.timers.filter(function (t) { return t.at <= end; }).sort(function (a, b) { return a.at - b.at || a.id - b.id; })[0];
+      if (!due) break;
+      c.timers = c.timers.filter(function (t) { return t !== due; });
+      c.now = Math.max(c.now, due.at);
+      due.fn();
+    }
+    c.now = end;
+  };
+  return c;
+}
+function flush() { return new Promise(function (r) { setImmediate(function () { setImmediate(r); }); }); }
+function defer() { var d = {}; d.promise = new Promise(function (res, rej) { d.resolve = res; d.reject = rej; }); return d; }
+function resp(body, status) {
+  return { ok: (status || 200) < 400, status: status || 200, json: function () { return Promise.resolve(body); }, text: function () { return Promise.resolve(typeof body === 'string' ? body : JSON.stringify(body)); } };
+}
+
+// opts.fetch(url) -> Promise<response>; opts.settings; opts.palm (true = fake TV bridge)
+function loadApi(opts) {
+  opts = opts || {};
+  var clock = makeClock();
+  var store = {};
+  var sandbox = {
+    console: console, Promise: Promise, JSON: JSON, Math: Math, Object: Object, Array: Array, String: String, Number: Number, Error: Error,
+    TypeError: TypeError, SyntaxError: SyntaxError, RegExp: RegExp, encodeURIComponent: encodeURIComponent, decodeURIComponent: decodeURIComponent,
+    escape: escape, unescape: unescape, parseInt: parseInt, isFinite: isFinite, isNaN: isNaN,
+    atob: function (s) { return Buffer.from(s, 'base64').toString('binary'); },
+    localStorage: {
+      getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+      setItem: function (k, v) { store[k] = String(v); },
+      removeItem: function (k) { delete store[k]; }
+    },
+    tr: function (s, o) { return o ? s.replace(/\{(\w+)\}/g, function (m, k) { return o[k]; }) : s; },
+    setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    fetch: function (url) { sandbox.fetchLog.push(url); return opts.fetch(url); },
+    fetchLog: []
+  };
+  var NativeDate = Date;
+  sandbox.Date = function () { var a = arguments; return a.length ? new (Function.prototype.bind.apply(NativeDate, [null].concat([].slice.call(a))))() : new NativeDate(clock.now); };
+  sandbox.Date.now = function () { return clock.now; };
+  sandbox.Date.UTC = NativeDate.UTC;
+  sandbox.window = sandbox;
+  if (opts.settings) sandbox.Settings = opts.settings;
+  if (opts.palm) {
+    sandbox.palmLog = [];
+    sandbox.PalmServiceBridge = function () {
+      var self = this;
+      this.call = function (uri) {
+        sandbox.palmLog.push(uri);
+        var reply = opts.palm(uri, self);
+        if (reply !== undefined) clock.setTimeout(function () { self.onservicecallback(JSON.stringify(reply)); }, 5);
+      };
+      this.cancel = function () { sandbox.palmCancelled = (sandbox.palmCancelled || 0) + 1; };
+    };
+    sandbox.XMLHttpRequest = function () {
+      var x = this;
+      this.open = function (m, url) { x.url = url; sandbox.probeLog = (sandbox.probeLog || []).concat([url]); };
+      this.send = function () {
+        var ok = opts.probeOk ? opts.probeOk(x.url) : true;
+        clock.setTimeout(function () { if (ok) { x.status = 200; x.onload(); } else x.onerror(); }, 5);
+      };
+    };
+  }
+  vm.createContext(sandbox);
+  vm.runInContext(SRC, sandbox);
+  return { API: sandbox.API, clock: clock, store: store, sb: sandbox };
+}
+
+var tests = [];
+function test(name, fn) { tests.push({ name: name, fn: fn }); }
+
+var XT = { type: 'xtream', server: 'http://panel.test:8080', user: 'u', pass: 'p', formats: ['m3u8', 'ts'] };
+function xtreamEnv(handler, extra) {
+  var env = loadApi(Object.assign({ fetch: function (url) { return handler(url); } }, extra || {}));
+  env.store.iptv_cfg = JSON.stringify(XT);
+  return env;
+}
+
+// ---- M3U parsing ----
+test('M3U: names with commas, groups, logos, tvg-id and #EXTGRP', function () {
+  var env = loadApi({ fetch: function () { return Promise.resolve(resp('')); } });
+  var items = env.sb.API.m3uLogin ? null : null;
+  var text = '#EXTM3U\r\n' +
+    '#EXTINF:-1 tvg-id="bbc.uk" tvg-logo="http://x/l.png" group-title="News, UK",BBC One, HD\r\nhttp://h/live/u/p/1.m3u8\r\n' +
+    '#EXTGRP:Sports\r\n#EXTINF:-1,Sky Sports\r\n#EXTVLCOPT:http-user-agent=x\r\nhttp://h/live/u/p/2.ts\r\n' +
+    '#EXTINF:-1 group-title="Films",Some Movie\r\nhttp://h/movie/u/p/3.mkv\r\n' +
+    '#EXTINF:-1 group-title="Shows",Ep 1\r\nhttp://h/series/u/p/4.mp4\r\n';
+  var e2 = loadApi({ fetch: function () { return Promise.resolve(resp(text)); } });
+  return e2.API.m3uLogin('http://list.test/a.m3u').then(function () {
+    return Promise.all([e2.API.getStreams('live'), e2.API.getStreams('movies'), e2.API.getStreams('series')]);
+  }).then(function (r) {
+    var live = r[0];
+    assert.strictEqual(live.length, 2);
+    assert.strictEqual(live[0].name, 'BBC One, HD');
+    assert.strictEqual(live[0].group, 'News, UK');
+    assert.strictEqual(live[0].icon, 'http://x/l.png');
+    assert.strictEqual(live[0].tvg, 'bbc.uk');
+    assert.strictEqual(live[1].group, 'Sports');
+    assert.strictEqual(r[1].length, 1);
+    assert.strictEqual(r[2].length, 1);
+  });
+});
+
+// ---- login switching ----
+test('M3U: a playlist still loading for the old login must not replace the new login\'s channels', function () {
+  var slowA = defer();
+  var env = loadApi({ fetch: function (url) {
+    if (/old/.test(url)) return slowA.promise;
+    return Promise.resolve(resp('#EXTINF:-1,New One\nhttp://h/live/u/p/9.ts\n'));
+  } });
+  env.store.iptv_cfg = JSON.stringify({ type: 'm3u', url: 'http://list.test/old.m3u' });
+  var API = env.API;
+  var pending = API.ensureLoaded();                   // after a restart the saved playlist is fetched again
+  return API.m3uLogin('http://list.test/new.m3u').then(function () {
+    slowA.resolve(resp('#EXTINF:-1,Old One\nhttp://h/live/u/p/1.ts\n'));
+    return pending.catch(function () {});
+  }).then(flush).then(function () { return API.getStreams('live'); }).then(function (live) {
+    assert.strictEqual(JSON.stringify(live.map(function (x) { return x.name; })), JSON.stringify(['New One']));
+  });
+});
+
+test('M3U: signing out while the playlist loads leaves nothing behind', function () {
+  var slow = defer();
+  var env = loadApi({ fetch: function () { return slow.promise; } });
+  env.store.iptv_cfg = JSON.stringify({ type: 'm3u', url: 'http://list.test/a.m3u' });
+  var API = env.API;
+  var pending = API.ensureLoaded();
+  API.clearConfig();
+  slow.resolve(resp('#EXTINF:-1,Ghost\nhttp://h/live/u/p/1.ts\n'));
+  return pending.catch(function () {}).then(flush).then(function () { return API.getAll('live'); }).then(function (l) {
+    assert.strictEqual(JSON.stringify(l), '[]');
+  });
+});
+
+// ---- lists ----
+test('Xtream lists: a request that fails after a newer one started must not evict the newer one', function () {
+  var calls = [], first = defer();
+  var env = xtreamEnv(function (url) {
+    calls.push(url);
+    if (calls.length === 1) return first.promise;
+    return Promise.resolve(resp([{ stream_id: 1, name: 'A' }]));
+  });
+  var API = env.API;
+  var p1 = API.getStreams('live').catch(function () { return 'failed'; });
+  API.clearLists();
+  return API.getStreams('live').then(function () {
+    first.reject(new TypeError('network'));
+    return p1;
+  }).then(function (r) {
+    assert.strictEqual(r, 'failed');
+    return API.getStreams('live');                    // must come from the cache of the second request
+  }).then(function () { assert.strictEqual(calls.length, 2); });
+});
+
+test('Xtream lists: a panel that answers with an object keyed by id still gives a list', function () {
+  var env = xtreamEnv(function () { return Promise.resolve(resp({ '12': { series_id: 12, name: 'Show A' }, '15': { series_id: 15, name: 'Show B' } })); });
+  return env.API.getStreams('series').then(function (l) {
+    assert.strictEqual(l.map(function (x) { return x.name; }).join(), 'Show A,Show B');
+  });
+});
+
+test('Xtream lists: an HTML or false answer is still an error, not an empty shelf', function () {
+  var env = xtreamEnv(function () { return Promise.resolve(resp(false)); });
+  return env.API.getStreams('movies').then(function () { assert.fail('should reject'); }, function (e) {
+    assert.ok(/did not send a list/.test(e.message));
+  });
+});
+
+test('signed out: provider calls reject instead of throwing', function () {
+  var env = loadApi({ fetch: function () { return Promise.reject(new Error('no')); } });
+  var p;
+  assert.doesNotThrow(function () { p = env.API.getSeriesInfo(5); });
+  return p.then(function () { assert.fail('should reject'); }, function () {});
+});
+
+test('movie details: a failed lookup is retried, and the cache does not cross logins', function () {
+  var n = 0;
+  var env = xtreamEnv(function () {
+    n++;
+    if (n === 1) return Promise.reject(new TypeError('offline'));
+    return Promise.resolve(resp({ info: { plot: 'login ' + n } }));
+  });
+  var API = env.API;
+  return API.getVodInfoCached(7).then(function (v) {
+    assert.strictEqual(v, null);
+    return API.getVodInfoCached(7);
+  }).then(function (v) {
+    assert.strictEqual(v.info.plot, 'login 2');
+    API.clearLists();                                  // another account: id 7 is another film
+    return API.getVodInfoCached(7);
+  }).then(function (v) { assert.strictEqual(v.info.plot, 'login 3'); });
+});
+
+// ---- EPG ----
+function b64(s) { return Buffer.from(s, 'utf8').toString('base64'); }
+test('provider EPG: titles are decoded and entries without times are dropped', function () {
+  var env = xtreamEnv(function () {
+    return Promise.resolve(resp({ epg_listings: [
+      { title: b64('Newsعربي'), description: b64('d'), start_timestamp: '1800000000', stop_timestamp: '1800003600', start: '2027-01-15 08:00:00' },
+      { title: b64('No times'), description: '' }
+    ] }));
+  });
+  return env.API.getShortEpg(5).then(function (l) {
+    assert.strictEqual(l.length, 1);
+    assert.strictEqual(l[0].title, 'Newsعربي');
+    assert.strictEqual(l[0].end, 1800003600000);
+  });
+});
+
+var XMLTV = '<?xml version="1.0"?><tv>' +
+  '<channel id="bbc.uk"><display-name>BBC</display-name></channel>' +
+  '<programme start="20270115080000 +0000" stop="20270115090000 +0000" channel="bbc.uk"><title lang="en">Morning &amp; News</title><desc><![CDATA[Top <b>stories</b>]]></desc></programme>' +
+  '<programme start="20270115090000 +0000" stop="20270115100000 +0000" channel="bbc.uk"><title>Next Show</title></programme>' +
+  '<programme start="20270114060000 +0000" stop="20270114070000 +0000" channel="bbc.uk"><title>Yesterday</title></programme>' +
+  '<programme start="20270115083000 +0300" stop="20270115093000 +0300" channel="other"><title>Other</title></programme>' +
+  '</tv>';
+// 2027-01-15 08:30 UTC
+function xmltvEnv(extraFetch) {
+  var env = loadApi({
+    settings: { get: function (k) { return k === 'epgUrl' ? 'http://epg.test/guide.xml' : undefined; } },
+    fetch: function (url) {
+      if (/epg\.test/.test(url)) return Promise.resolve(resp(XMLTV));
+      if (extraFetch) return extraFetch(url);
+      if (/get_live_streams/.test(url)) return Promise.resolve(resp([{ stream_id: 5, name: 'BBC', epg_channel_id: 'bbc.uk' }, { stream_id: 6, name: 'NoEpg', epg_channel_id: '' }]));
+      return Promise.resolve(resp({ epg_listings: [{ title: b64('Provider Show'), description: '', start_timestamp: '1799999000', stop_timestamp: '1800003600' }] }));
+    }
+  });
+  env.clock.now = Date.UTC(2027, 0, 15, 8, 30, 0);
+  env.store.iptv_cfg = JSON.stringify(XT);
+  return env;
+}
+test('XMLTV: the EPG source URL setting is used (now and next, entities, CDATA, time zones)', function () {
+  var env = xmltvEnv();
+  return env.API.getShortEpg(5).then(function (l) {
+    assert.strictEqual(l.map(function (x) { return x.title; }).join(), 'Morning & News,Next Show');
+    assert.strictEqual(l[0].desc, 'Top <b>stories</b>');
+    assert.strictEqual(l[0].start, Date.UTC(2027, 0, 15, 8, 0, 0));
+    assert.strictEqual(l[0].end, Date.UTC(2027, 0, 15, 9, 0, 0));
+  });
+});
+test('XMLTV: a channel the guide does not know falls back to the provider EPG', function () {
+  var env = xmltvEnv();
+  return env.API.getShortEpg(6).then(function (l) {
+    assert.strictEqual(l.map(function (x) { return x.title; }).join(), 'Provider Show');
+  });
+});
+test('XMLTV: a guide that cannot be loaded falls back to the provider EPG, and is not refetched for every channel', function () {
+  var guideCalls = 0;
+  var env = loadApi({
+    settings: { get: function (k) { return k === 'epgUrl' ? 'http://epg.test/guide.xml' : undefined; } },
+    fetch: function (url) {
+      if (/epg\.test/.test(url)) { guideCalls++; return Promise.resolve(resp('nope', 500)); }
+      if (/get_live_streams/.test(url)) return Promise.resolve(resp([{ stream_id: 5, epg_channel_id: 'bbc.uk' }, { stream_id: 6, epg_channel_id: 'x' }]));
+      return Promise.resolve(resp({ epg_listings: [{ title: b64('Provider Show'), description: '', start_timestamp: '1799999000', stop_timestamp: '1800003600' }] }));
+    }
+  });
+  env.store.iptv_cfg = JSON.stringify(XT);
+  return env.API.getShortEpg(5).then(function (l) {
+    assert.strictEqual(l[0].title, 'Provider Show');
+    return env.API.getShortEpg(6);
+  }).then(function (l) {
+    assert.strictEqual(l[0].title, 'Provider Show');
+    assert.strictEqual(guideCalls, 1);
+  });
+});
+test('XMLTV: M3U channels are matched by tvg-id', function () {
+  var env = loadApi({
+    settings: { get: function (k) { return k === 'epgUrl' ? 'http://epg.test/guide.xml' : undefined; } },
+    fetch: function (url) {
+      if (/epg\.test/.test(url)) return Promise.resolve(resp(XMLTV));
+      return Promise.resolve(resp('#EXTINF:-1 tvg-id="bbc.uk",BBC\nhttp://h/live/u/p/1.ts\n'));
+    }
+  });
+  env.clock.now = Date.UTC(2027, 0, 15, 8, 30, 0);
+  return env.API.m3uLogin('http://list.test/a.m3u').then(function () { return env.API.getStreams('live'); }).then(function (live) {
+    return env.API.getShortEpg(live[0].stream_id, live[0]);
+  }).then(function (l) { assert.strictEqual(l[0].title, 'Morning & News'); });
+});
+
+// ---- TV helper address ----
+// advance the fake clock in small steps, letting promises run between steps, until the promise settles
+function settle(env, p, maxMs) {
+  var done = false, val, err;
+  p.then(function (v) { done = true; val = v; }, function (e) { done = true; err = e; });
+  function step(i) {
+    if (done) return err ? Promise.reject(err) : Promise.resolve(val);
+    if (i * 100 >= maxMs) return Promise.reject(new Error('timed out (fake clock)'));
+    env.clock.tick(100);
+    return new Promise(function (r) { setImmediate(r); }).then(function () { return step(i + 1); });
+  }
+  return step(0);
+}
+function idle(env, ms) { return settle(env, new Promise(function (r) { env.clock.setTimeout(r, ms); }), ms + 1000); }
+function palmReplies(state) {
+  return function (uri) {
+    if (/proxy\/alive/.test(uri)) return { returnValue: true, port: 18491, token: 'tok' };
+    if (/connectionmanager\/getStatus/.test(uri)) {
+      state.lookups++;
+      if (state.ip) return { returnValue: true, wifi: { state: 'connected', ipAddress: state.ip } };
+      return undefined;                                // no answer: the lookup times out
+    }
+  };
+}
+test('TV address: a lookup that timed out is retried on the next play instead of being cached for good', function () {
+  var state = { lookups: 0, ip: '' };
+  var env = loadApi({ fetch: function () { return Promise.reject(new Error('x')); }, palm: palmReplies(state), probeOk: function () { return true; } });
+  var API = env.API;
+  return idle(env, 300).then(function () { return settle(env, API.proxyUrl('http://prov.test/live/u/p/1.m3u8', true), 20000); }).then(function (u) {
+    assert.ok(/^http:\/\/127\.0\.0\.1:18491\/list\.m3u8/.test(u), u);
+    var first = state.lookups;
+    state.ip = '192.168.100.10';
+    return idle(env, 20000).then(function () { return settle(env, API.proxyUrl('http://prov.test/live/u/p/1.m3u8', true), 20000); }).then(function (u2) {
+      assert.ok(state.lookups > first, 'looked the address up again');
+      assert.ok(/^http:\/\/192\.168\.100\.10:18491\/list\.m3u8/.test(u2), u2);
+    });
+  });
+});
+test('TV address: when the TV gets a new address the old one is dropped', function () {
+  var state = { lookups: 0, ip: '192.168.100.10' };
+  var env = loadApi({ fetch: function () { return Promise.reject(new Error('x')); }, palm: palmReplies(state), probeOk: function (u) { return /192\.168\.100\.10:|192\.168\.100\.77:/.test(u) && !(state.ip === '192.168.100.77' && /100\.10:/.test(u)); } });
+  var API = env.API;
+  function play() { return settle(env, API.proxyUrl('http://prov.test/live/u/p/1.m3u8', true), 20000); }
+  return idle(env, 300).then(play).then(function (u) {
+    assert.ok(/192\.168\.100\.10:18491/.test(u), u);
+    state.ip = '192.168.100.77';                       // a few minutes later the TV roams to another address
+    return idle(env, 120000);
+  }).then(play).then(function (u) { assert.ok(/192\.168\.100\.77:18491/.test(u), u); });
+});
+test('TV helper: a retry does not leave the old bus subscription open', function () {
+  var env = loadApi({ fetch: function () { return Promise.reject(new Error('x')); }, palm: function () { return undefined; }, probeOk: function () { return false; } });
+  var API = env.API;
+  function play() { return settle(env, API.proxyUrl('http://prov.test/live/u/p/1.m3u8', false), 20000); }
+  return idle(env, 300).then(play).then(play).then(play).then(function () {
+    var alive = env.sb.palmLog.filter(function (u) { return /proxy\/alive/.test(u); }).length;
+    assert.ok(alive >= 3, 'asked the bus again each time');
+    assert.ok((env.sb.palmCancelled || 0) >= alive - 1, 'cancelled old subscriptions: ' + (env.sb.palmCancelled || 0) + ' of ' + alive);
+  });
+});
+
+// ---- URLs ----
+test('stream, catch-up and alternate URLs', function () {
+  var env = xtreamEnv(function () { return Promise.resolve(resp([])); });
+  var API = env.API;
+  var live = API.streamUrl({ stream_id: 77 }, 'live');
+  assert.strictEqual(live, 'http://panel.test:8080/live/u/p/77.m3u8');
+  assert.strictEqual(API.liveAltUrl({ stream_id: 77 }), 'http://panel.test:8080/live/u/p/77.ts');
+  assert.strictEqual(API.streamUrl({ stream_id: 9, container_extension: 'mkv' }, 'movies'), 'http://panel.test:8080/movie/u/p/9.mkv');
+  var urls = API.catchupUrls({ stream_id: 77 }, { start: 0, end: 90 * 60000 + 1, startStr: '2027-01-15 08:05:00' });
+  assert.strictEqual(urls[0], 'http://panel.test:8080/timeshift/u/p/91/2027-01-15:08-05/77.m3u8');
+  assert.strictEqual(urls[1], 'http://panel.test:8080/timeshift/u/p/91/2027-01-15:08-05/77.ts');
+  assert.ok(/timeshift\.php\?username=u&password=p&stream=77&start=2027-01-15:08-05&duration=91$/.test(urls[2]));
+  var s = API.parseServer('http://h.test:8080/get.php?username=a%20b&password=c&type=m3u_plus');
+  assert.strictEqual(JSON.stringify(s), JSON.stringify({ server: 'http://h.test:8080', user: 'a b', pass: 'c' }));
+});
+
+(function run() {
+  var failed = 0, i = 0;
+  function next() {
+    if (i >= tests.length) {
+      console.log(failed ? failed + ' of ' + tests.length + ' api tests FAILED' : 'api tests: ' + tests.length + ' passed');
+      process.exit(failed ? 1 : 0);
+    }
+    var t = tests[i++];
+    Promise.resolve().then(t.fn).then(function () { console.log('ok   - ' + t.name); }, function (e) {
+      failed++; console.log('FAIL - ' + t.name + '\n       ' + String(e && e.message || e).split('\n').join('\n       '));
+    }).then(next);
+  }
+  next();
+})();
+
