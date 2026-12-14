@@ -22,8 +22,20 @@ const App = (() => {
     if (kind === 'series' && !item.url) return null; // xtream series: nothing playable yet
     const url = API.streamUrl(item, kind);
     if (!url) return null;
-    return { key: url, name: item.name || item.title || '', url, icon: item.icon || item.stream_icon || item.cover || '' };
+    const f = { key: url, name: item.name || item.title || '', url, icon: item.icon || item.stream_icon || item.cover || '' };
+    if (kind === 'live' || (kind === 'fav' && item.stream_id != null)) {
+      // a live favourite keeps what the player needs for now/next, replay and the channel number
+      if (item.stream_id != null) f.stream_id = item.stream_id;
+      if (item.num != null && item.num !== '') f.num = item.num;
+      if (item.tv_archive != null) f.tv_archive = item.tv_archive;
+      if (item.epg_channel_id) f.epg_channel_id = item.epg_channel_id;
+      if (item.tvg) f.tvg = item.tvg;
+      f.live = true;
+    }
+    return f;
   }
+  // a favourite that is a live channel (saved with the live flag, or an older one with a live-looking address)
+  const isLiveFav = (f) => !!f && (f.live === true || (!!f.url && kindFromUrl(f.url) === 'live'));
 
   function render(cats, map, kind) {
     progMap = API.progressMap();
@@ -701,11 +713,18 @@ const App = (() => {
     if (item._cont && item._cont.sid) { openContinue(item._cont); return; }
     const url = API.streamUrl(item, kind);
     if (!url) return;
-    if (kind === 'live') recordRecent(item);
-    const k = kind === 'fav' || kind === 'recent' ? kindFromUrl(url) : (kind === 'episode' ? 'series' : kind);
+    const favLive = kind === 'fav' && isLiveFav(item);
+    if (kind === 'live' || favLive) recordRecent(item);
+    const k = favLive ? 'live' : kind === 'fav' || kind === 'recent' ? kindFromUrl(url) : (kind === 'episode' ? 'series' : kind);
     let ctx;
     if (kind === 'live' && list && list.indexOf(item) >= 0) {
       ctx = { type: 'live', kind: 'live', items: list, index: list.indexOf(item), resolve: it => resolveItem(it, 'live'), onPlay: recordRecent };
+    } else if (favLive) {
+      // a live favourite plays like a channel: now/next, the channel list, replay, and channel up/down
+      // through the other live favourites
+      const chans = (list || [item]).filter(isLiveFav);
+      if (chans.indexOf(item) < 0) chans.unshift(item);
+      ctx = { type: 'live', kind: 'live', items: chans, index: chans.indexOf(item), resolve: it => resolveItem(it, 'live'), onPlay: recordRecent };
     } else if (kind === 'episode' && currentEpisodes.indexOf(item) >= 0) {
       ctx = seriesCtx(currentEpisodes, currentEpisodes.indexOf(item));
     } else {
