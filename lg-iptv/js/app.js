@@ -1266,25 +1266,8 @@ const App = (() => {
     el.classList.add('on');
     rows().classList.add('with-rtabs');
   }
-  // idle on Recent: the tabs step through Live TV, Movies, Series by themselves
-  const RECENT_ROTATE_MS = 12000;
-  let recentIdleT = null;
-  function armRecentRotate() {
-    clearTimeout(recentIdleT);
-    // stay long enough for the hero to show each of this tab's featured titles once
-    const n = (slideKind === 'recent' && slides.length) ? slides.length : 1;
-    recentIdleT = setTimeout(rotateRecentTab, Math.max(RECENT_ROTATE_MS, n * SLIDE_MS));
-  }
-  function rotateRecentTab() {
-    const tabs = Array.from(document.querySelectorAll('#rtabs.on .rtab'));
-    if (currentKind !== 'recent' || view !== 'browse' || !homeVisible() || tabs.length < 2 || themeOpen || confirmOpen || pickerOpen) { armRecentRotate(); return; }
-    const i = tabs.findIndex(t => t.dataset.kind === recentTab);
-    recentTab = tabs[(i + 1) % tabs.length].dataset.kind;
-    showRecent(false);
-    focusRecentTab();
-    armRecentRotate();
-  }
-  ['keydown', 'mousemove', 'wheel'].forEach(ev => document.addEventListener(ev, () => { if (currentKind === 'recent') armRecentRotate(); }, { passive: true, capture: true }));
+  // Recent stays on the tab the viewer picked. It used to step through the tabs on its own after 12 s idle,
+  // which pulled the focus off the card being read and swapped the shelf under it.
   function focusRecentTab() {
     const b = UI.$('#rtabs .rtab.active') || UI.$('#rtabs .rtab');
     if (b) b.focus();
@@ -1318,11 +1301,10 @@ const App = (() => {
     const pick = cats.filter(c => c.kind === recentTab).map(c => Object.assign({}, c, { grid: true, limit: 60 }));
     render(pick, map, 'recent');
     showRecentTabs(cats);
-    // hero shows the selected tab's titles only (4 each), then the tabs move on
+    // hero shows the selected tab's titles only (4 each)
     slides = (map['__' + recentTab] || []).slice(0, 4);
     slideKind = 'recent';
     slideIdx = 0;
-    armRecentRotate();
     if (!refocus) startSlideshow(false);
     if (refocus) {
       const el = UI.$('.card') || UI.$('.navbtn.active');
