@@ -524,6 +524,27 @@ test('pictures do not wait at all off the TV (no helper bus)', function () {
   var t0 = env.clock.now;
   return settle(env, env.API.imgReady(300), 1000).then(function () { assert.ok(env.clock.now - t0 <= 100); });
 });
+test('TV address: refreshed in the background, so a channel opened after a pause does not wait for a lookup or a probe', function () {
+  var state = { lookups: 0, ip: '192.168.100.10' };
+  var env = loadApi({ fetch: function () { return Promise.reject(new Error('x')); }, palm: palmReplies(state), probeOk: function () { return true; } });
+  var API = env.API;
+  function play() { return settle(env, API.proxyUrl('http://prov.test/live/u/p/1.m3u8', true), 20000); }
+  var probes = function () { return (env.sb.probeLog || []).length; };
+  var lookups0, probes0;
+  return idle(env, 300).then(play).then(function () {
+    lookups0 = state.lookups; probes0 = probes();
+    return idle(env, 90000);                            // the viewer watches for a minute and a half
+  }).then(function () {
+    assert.ok(state.lookups > lookups0, 'looked the address up again in the background');
+    assert.ok(probes() > probes0, 'probed the LAN address again in the background');
+    lookups0 = state.lookups; probes0 = probes();
+    return play();
+  }).then(function (u) {
+    assert.ok(/192\.168\.100\.10:18491/.test(u), u);
+    assert.strictEqual(state.lookups, lookups0, 'no lookup when the channel opens');
+    assert.strictEqual(probes(), probes0, 'no probe when the channel opens');
+  });
+});
 
 (function run() {
   var failed = 0, i = 0;
