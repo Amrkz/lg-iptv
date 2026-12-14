@@ -868,8 +868,17 @@ const API = (() => {
     if (/^http:\/\/(127\.0\.0\.1|localhost)[:\/]/i.test(src)) return src;
     return 'http://127.0.0.1:' + proxyPort + '/img?w=' + (w || 342) + '&k=' + encodeURIComponent(proxyToken) + '&u=' + encodeURIComponent(src);
   }
+  // Card pictures wait for the helper a moment at startup (at most ms): before it answers, a picture loads from its
+  // own address, and once it answers the same picture was asked for again through the helper (two downloads).
+  function imgReady(ms) {
+    if (!window.PalmServiceBridge || (proxyPort && proxyToken)) return Promise.resolve();
+    return new Promise(resolve => {
+      const t = setTimeout(resolve, ms);
+      ensureProxy().then(() => { clearTimeout(t); resolve(); }, () => { clearTimeout(t); resolve(); });
+    });
+  }
   ensureProxy();
 
-  return { forgetLogin, categoryName, removeProgressGroup, removeWatched, removeRecent, getWatched, addWatched, imgUrl, clearLists, norm, getAll, search, searchKind, getShortEpg, getArchiveGuide, catchupUrls, hasArchive, pref, getIntro, setIntro, getVodInfoCached, getRecent, addRecent, progressMap, getProgress, saveProgress, removeProgress, listProgress, listProgressCollapsed, parseServer, getLast, liveAltUrl, xtreamLogin, m3uLogin, ensureLoaded, getConfig, clearConfig, getCategories, getStreams, streamUrl, getSeriesInfo, getVodInfo, getFavs, toggleFav, isFav, proxyUrl, get proxyPort() { return proxyPort; }, get proxyToken() { return proxyToken; }, get proxyError() { return proxyError; } };
+  return { imgReady, forgetLogin, categoryName, removeProgressGroup, removeWatched, removeRecent, getWatched, addWatched, imgUrl, clearLists, norm, getAll, search, searchKind, getShortEpg, getArchiveGuide, catchupUrls, hasArchive, pref, getIntro, setIntro, getVodInfoCached, getRecent, addRecent, progressMap, getProgress, saveProgress, removeProgress, listProgress, listProgressCollapsed, parseServer, getLast, liveAltUrl, xtreamLogin, m3uLogin, ensureLoaded, getConfig, clearConfig, getCategories, getStreams, streamUrl, getSeriesInfo, getVodInfo, getFavs, toggleFav, isFav, proxyUrl, get proxyPort() { return proxyPort; }, get proxyToken() { return proxyToken; }, get proxyError() { return proxyError; } };
 })();
 window.API = API;

@@ -502,6 +502,29 @@ test('stream, catch-up and alternate URLs', function () {
   assert.strictEqual(JSON.stringify(s), JSON.stringify({ server: 'http://h.test:8080', user: 'a b', pass: 'c' }));
 });
 
+test('pictures wait for the TV helper at most the given time, and not at all once it has answered', function () {
+  var slow = loadApi({ fetch: function () { return Promise.reject(new Error('x')); }, palm: function () { return undefined; }, probeOk: function () { return false; } });
+  var t0 = slow.clock.now;
+  return settle(slow, slow.API.imgReady(300), 2000).then(function () {
+    var waited = slow.clock.now - t0;
+    assert.ok(waited >= 300 && waited <= 400, 'gave up after ~300 ms, waited ' + waited);
+    var fast = loadApi({ fetch: function () { return Promise.reject(new Error('x')); }, palm: function (uri) { if (/proxy\/alive/.test(uri)) return { returnValue: true, port: 18491, token: 'tok' }; } });
+    var t1 = fast.clock.now;
+    return settle(fast, fast.API.imgReady(300), 2000).then(function () {
+      assert.ok(fast.clock.now - t1 < 300, 'the helper answered first');
+      assert.strictEqual(fast.API.proxyPort, 18491);
+      assert.ok(/^http:\/\/127\.0\.0\.1:18491\/img\?w=342/.test(fast.API.imgUrl('http://img.test/a.jpg', 342)));
+      var t2 = fast.clock.now;
+      return settle(fast, fast.API.imgReady(300), 2000).then(function () { assert.ok(fast.clock.now - t2 <= 100, 'no wait once ready'); });
+    });
+  });
+});
+test('pictures do not wait at all off the TV (no helper bus)', function () {
+  var env = loadApi({ fetch: function () { return Promise.reject(new Error('x')); } });
+  var t0 = env.clock.now;
+  return settle(env, env.API.imgReady(300), 1000).then(function () { assert.ok(env.clock.now - t0 <= 100); });
+});
+
 (function run() {
   var failed = 0, i = 0;
   function next() {
