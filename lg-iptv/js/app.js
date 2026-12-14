@@ -565,15 +565,6 @@ const App = (() => {
     }
   };
 
-  // An error on screen with a "Try again" button. The button takes the cursor when the card that had it
-  // was wiped by the message (otherwise the viewer stays on the menu).
-  function showError(text, retry) {
-    const a = document.activeElement;
-    const lost = !a || a === document.body || !document.body.contains(a) || rows().contains(a);
-    UI.setMessage(rows(), text, { label: tr('Try again'), run: retry, focus: lost });
-  }
-  const errText = (fmt, e) => tr(fmt, { msg: e && e.message ? e.message : e });
-
   function loadCategory(kind) {
     const id = ++loadId;
     currentKind = kind;
@@ -663,6 +654,15 @@ const App = (() => {
       if (id === loadId) showError(errText('Could not load: {msg}', e), () => loadCategory(kind));
     });
   }
+
+  // An error on screen with a "Try again" button. The button takes the cursor when the card that had it
+  // was wiped by the message (otherwise the viewer stays on the menu).
+  function showError(text, retry) {
+    const a = document.activeElement;
+    const lost = !a || a === document.body || !document.body.contains(a) || rows().contains(a);
+    UI.setMessage(rows(), text, { label: tr('Try again'), run: retry, focus: lost });
+  }
+  const errText = (fmt, e) => tr(fmt, { msg: e && e.message ? e.message : e });
 
   function showCategory(kind, cat) {
     const id = ++loadId;
@@ -1033,7 +1033,6 @@ const App = (() => {
     UI.clearHero(hero());
     const favCats = [{ category_id: 'fav', category_name: tr('Favorites') }], favMap = { fav: API.getFavs() };
     render(favCats, favMap, 'fav');
-    if (!favMap.fav.length) UI.setMessage(rows(), tr('No favorites yet. Press the yellow button on a channel, film or episode to add it here.'));
     slides = favMap.fav.slice(0, 6);
     slideKind = 'fav';
     slideIdx = 0;
@@ -1042,6 +1041,7 @@ const App = (() => {
       const el = UI.$('.card') || UI.$('.navbtn.active');
       if (el) el.focus();
     }
+    if (!favMap.fav.length) UI.setMessage(rows(), tr('No favorites yet. Press the yellow button on a channel, film or episode to add it here.'));
   }
 
   // ---------- recent: pick up where the viewer left off ----------
